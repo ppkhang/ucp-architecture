@@ -2,6 +2,13 @@
 
 > Xây dựng kiến trúc hệ thống cho Universal Commerce Protocol (UCP) theo hướng mở và khả mở
 
+![Python 3.12](https://img.shields.io/badge/Python-3.12-1f2937?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-1f2937?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-1f2937?logo=postgresql&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-server-1f2937)
+
+[UCP là gì?](#ucp-là-gì) · [Hiện thực v1.1](#hiện-thực-v11-đang-xây) · [Sàn thử nghiệm STATIX](#sàn-thử-nghiệm-statix) · [ADR](docs/adr/) · [API spec](specs/openapi.yaml)
+
 **Đồ Án 2** — HK2 2025-2026 — Khoa Công nghệ Phần mềm, UIT - VNU
 
 - **Sinh viên:** Phạm Phú Khang — 23520706
@@ -47,7 +54,7 @@ v1.1 là thiết kế sau bảo vệ, không thuộc báo cáo đã nộp. Đang
 
 ## Hiện thực v1.1 (đang xây)
 
-> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 chưa làm. Chỉ chạy với sàn giả (`mock_platform/`), chưa có sàn thật. Nối với Claude: xem phần MCP server bên dưới.
+> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 chưa làm. Mua hàng chỉ chạy với sàn giả (`mock_platform/`). Sàn thứ hai là [STATIX](#sàn-thử-nghiệm-statix), hiện chỉ xem hàng. Nối với Claude: xem phần MCP server bên dưới.
 
 Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bước). Python 3.12, FastAPI, modular monolith.
 
@@ -82,6 +89,19 @@ pytest   # cần Postgres chạy (docker compose up -d postgres)
 
 Compose không khởi động nếu thiếu `JWT_SECRET` hoặc `TOKEN_KEY`: hai khóa này không có giá trị mặc định công khai nữa. Chạy ngoài compose mà không đặt thì mỗi lần khởi động tự sinh khóa mới, nên token và tài khoản đã liên kết mất hiệu lực sau mỗi lần chạy lại. Luồng liên kết tài khoản chưa chạy được bên trong compose (api cần tách địa chỉ nội bộ và địa chỉ công khai của sàn giả); toàn bộ luồng mua hàng đã chạy đủ bằng `pytest` và uvicorn.
 
+### Sàn thử nghiệm: STATIX
+
+[STATIX](https://github.com/ppkhang/STATIX) là một cửa hàng riêng (Next.js, Postgres) bán các đợt hàng đánh số, được làm để thử UCP. Đây là sàn thứ hai sau sàn giả, nối qua adapter ở [`ucp/adapters/statix/`](ucp/adapters/statix/). STATIX chưa deploy và chưa có thanh toán thật.
+
+| Việc qua UCP với `platform_id=statix` | Trạng thái |
+|---|---|
+| Tìm kiếm, chi tiết sản phẩm, giá, tồn kho | Xong. Đã chạy thử qua UCP API với STATIX trên máy, chưa thử từ Agent qua MCP |
+| Liên kết tài khoản, phí giao hàng, checkout, đơn hàng, hủy, webhook | Chưa làm, UCP trả `UCP_BAD_REQUEST` |
+
+Đã biết: đợt bán chưa mở vẫn báo `in_stock` (chỉ mô tả sản phẩm cho biết); adapter chưa có circuit breaker.
+
+Chạy thử: bật STATIX theo README của nó (mặc định cổng 3000), đặt `STATIX_BASE_URL` trong `.env` nếu khác `http://localhost:3000`, rồi gọi `/v1/products?platform_id=statix`.
+
 ### MCP server (nối Claude với UCP)
 
 Chạy UCP trên máy (không qua compose). Đặt `JWT_SECRET` và `TOKEN_KEY` trong `.env` ở thư mục gốc, bật Postgres, rồi mở 2 terminal (PowerShell):
@@ -112,7 +132,7 @@ claude mcp add ucp --env UCP_API_KEY=<khóa> -- D:\VSCode\UCP\.venv\Scripts\pyth
 3. Trong Claude, thêm custom connector với URL `<địa chỉ>/mcp`, đăng nhập bằng mật khẩu chủ.
 4. Demo xong thì tắt tunnel. Server giữ đăng nhập trong bộ nhớ: khởi động lại thì phải thêm connector lại.
 
-Cấu trúc: `ucp/` (API), `mock_platform/` (sàn giả), `mcp_server/` (MCP), `specs/openapi.yaml` (hợp đồng API), `deploy/` (compose), `tests/`.
+Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_platform/` (sàn giả), `mcp_server/` (MCP), `specs/openapi.yaml` (hợp đồng API), `deploy/` (compose), `tests/`.
 
 ## Deliverables
 
