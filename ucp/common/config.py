@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     token_key: str = Field(default_factory=lambda: Fernet.generate_key().decode())
     public_url: str = "http://localhost:8000"
     mock_base_url: str = "http://localhost:9000"
+    statix_base_url: str = "http://localhost:3000"  # the STATIX store (browsing only so far)
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"
