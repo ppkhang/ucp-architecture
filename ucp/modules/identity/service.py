@@ -79,6 +79,8 @@ def authenticate(authorization: str | None) -> str:
 def start_link(agent_id: str, platform_id: str) -> dict:
     if platform_id not in PLATFORMS:  # shared registry with the catalog
         raise UCPError(ErrorCode.NOT_FOUND, f"unknown platform {platform_id}")
+    if platform_id != "mock":  # the sign-in below is the mock shop's
+        raise UCPError(ErrorCode.BAD_REQUEST, f"account linking is not available for {platform_id} yet")
     s = get_settings()
     link_id, state = uuid.uuid4(), "l_" + secrets.token_urlsafe(24)  # "c_" states belong to the trade confirmation page
     with connect() as conn:

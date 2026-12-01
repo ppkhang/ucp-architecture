@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02: Sàn STATIX (chỉ xem hàng)
+
+- Thêm `platform_id="statix"`: tìm kiếm và xem chi tiết sản phẩm qua adapter mới, cấu hình `STATIX_BASE_URL`. Adapter này có kết nối và timeout riêng (ADR-009).
+- Liên kết tài khoản chỉ có ở sàn `mock`: sàn khác trả `UCP_BAD_REQUEST`. Giỏ hàng, đơn hàng và phí giao hàng của `statix` cũng trả `UCP_BAD_REQUEST`.
+- Khang đồng ý dùng STATIX làm adapter thật thứ hai, thay cho WooCommerce ghi ở `AGENTS.md` mục 6.
+- Đã biết, chưa làm: drop chưa mở vẫn báo `in_stock` (`AvailabilityType` không có giá trị "chưa mở bán", `pre_order` mang nghĩa khác), chỉ mô tả sản phẩm cho biết; chưa có circuit breaker cho adapter.
+- Không đổi UCP API hay hợp đồng.
+
 ## 2026-11-25: Bấm đồng ý là thực hiện luôn
 
 ### Đổi ADR và luồng (Khang quyết định)

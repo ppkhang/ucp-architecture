@@ -7,7 +7,8 @@ from ucp.adapters.base import PlatformTimeout
 from ucp.common.errors import ErrorCode, UCPError
 
 TIMEOUT = 3.0  # own timeout per adapter, so a slow shop cannot hold a request for long
-# shortcut: no circuit breaker yet; add one per adapter before a second platform exists
+# shortcut: no circuit breaker yet (each adapter has its own timeout and pool); add one per adapter before statix
+# takes orders or a shop is deployed that real users depend on
 
 
 # platform error code -> UCP error code; anything else is PLATFORM_UNAVAILABLE
@@ -110,13 +111,13 @@ class MockPlatformAdapter:
             raise
 
 
-def _product(p: dict[str, Any]) -> dict[str, Any]:
+def _product(p: dict[str, Any], platform_id: str = "mock") -> dict[str, Any]:
     variants = p["variants"]
     in_stock = [v for v in variants if v["available"] > 0]
     availability = ("out_of_stock" if not in_stock else "in_stock" if len(in_stock) == len(variants) else "partial")
     return {
         "product_id": p["id"],
-        "platform_id": "mock",
+        "platform_id": platform_id,
         "name": p["name"],
         "description": p["description"],
         "selling_price": min(v["price"] for v in variants),  # "from" price; the variant decides at checkout
