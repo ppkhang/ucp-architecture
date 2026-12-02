@@ -8,7 +8,7 @@
 
 ## Context
 
-- Một số sàn bán theo **đợt giới hạn** (drop): có giờ mở cố định, số lượng ít, không bổ sung hàng, thường mỗi người chỉ mua được vài món. Ví dụ STATIX, sàn thứ hai của UCP: "Drop 001", đợt hàng đánh số, mở lúc 20:00 ngày 20/12/2026 (giờ GMT+7), 4 sản phẩm, không restock. Giờ mở hiện chỉ có trên trang landing của STATIX, API `/api/shop` chưa trả giờ mở.
+- Một số sàn bán theo **đợt giới hạn** (drop): có giờ mở cố định, số lượng ít, không bổ sung hàng, thường mỗi người chỉ mua được vài món. Ví dụ STATIX, sàn thứ hai của UCP: "Drop 001", đợt hàng đánh số, mở lúc 20:00 ngày 20/12/2026 (giờ GMT+7), 4 sản phẩm, không restock. STATIX đã có `GET /api/drops/{number}` trả dữ liệu có cấu trúc: trạng thái (`scheduled`, `early_access`, `public`, `sold_out`, `closed`), giờ mở sớm, giờ mở công khai, giờ của máy chủ STATIX (`serverNow`) và số hàng còn lại. Riêng `/api/shop/products` chỉ nói điều đó trong mô tả sản phẩm, và sản phẩm không mang số đợt.
 - UCP chưa biểu diễn được "chưa mở bán". README đã ghi nhận lỗi: đợt chưa mở vẫn báo `in_stock`, vì chỉ có mô tả sản phẩm nói ra điều này. Agent đọc `in_stock` sẽ tưởng mua được ngay.
 - Muốn biết lúc nào đợt bán mở, Agent chỉ còn cách gọi `search_products` lặp đi lặp lại. Cách này tốn lượt gọi, đè lên sàn đúng lúc sàn đông nhất, và Agent vẫn có thể bỏ lỡ.
 - Ràng buộc từ các ADR đang có: sàn là nguồn sự thật về tồn kho và giá (ADR-006, quy tắc cứng 1); Agent không bao giờ tự xác nhận mua (ADR-007, quy tắc cứng 2); sự kiện đi qua outbox (ADR-010, quy tắc cứng 9).
@@ -42,12 +42,13 @@ Như B, thêm intent `watch_drop` để UCP theo dõi giúp và báo cho Agent k
 
 | Trường | Ý nghĩa |
 |---|---|
-| `state` | `upcoming`, `open`, `sold_out`, `closed` |
-| `opens_at`, `closes_at` | Thời điểm UTC, có thể `null` |
+| `state` | `upcoming`, `early_access`, `open`, `sold_out`, `closed` (STATIX: `scheduled`, `early_access`, `public`, `sold_out`, `closed`) |
+| `early_access_at`, `opens_at`, `closes_at` | Thời điểm UTC, có thể `null`. `early_access_at` chỉ có ở sàn có giai đoạn mở sớm |
+| `requires` | Điều người mua cần, ví dụ `verified_email`, `verified_phone`, `invite` (mở sớm). Chỉ để hiển thị, sàn vẫn là bên quyết định |
 | `limit_per_user` | Số tối đa mỗi người, `null` nếu không giới hạn |
 | `number` | Số thứ tự đợt, ví dụ `"001"` (tùy chọn) |
 
-- `availability_type` thêm giá trị `upcoming`. `open` dùng `in_stock` hoặc `partial` như cũ, `sold_out` ứng với `out_of_stock`. `pre_order` giữ nghĩa cũ (đặt được ngay, giao sau).
+- `availability_type` thêm giá trị `upcoming`, dùng cho cả `upcoming` và `early_access` (người dùng bình thường chưa mua được; người được mời vẫn mua được, UCP chỉ báo giờ mở sớm). `open` dùng `in_stock` hoặc `partial` như cũ, `sold_out` ứng với `out_of_stock`. `pre_order` giữ nghĩa cũ (đặt được ngay, giao sau).
 - **UCP không tự tính trạng thái từ đồng hồ của mình.** `state` luôn là giá trị sàn trả về (quy tắc cứng 1). `opens_at` chỉ để hiển thị. Nhờ vậy lệch đồng hồ giữa UCP và sàn không làm UCP báo mở sai.
 - `drop` chỉ có ở sản phẩm của sàn drop. Trường là bổ sung, sàn thường không bị ảnh hưởng.
 
@@ -73,7 +74,7 @@ Thêm vào log theo Agent, đi qua SSE và `/events?after=` như các event khá
 
 | Event | Khi nào |
 |---|---|
-| `DropOpened` | `upcoming` sang `open` |
+| `DropOpened` | sang `early_access` hoặc `open` (payload có `state`; ở `early_access` chỉ người được mời mua được) |
 | `DropSoldOut` | `open` sang `sold_out` |
 | `DropClosed` | sang `closed` khi chưa hết hàng |
 | `DropRescheduled` | `opens_at` đổi khi vẫn `upcoming` |
@@ -90,7 +91,7 @@ Thêm tool `watch_drop` và `unwatch_drop` (từ 14 lên 16 tool). Hướng dẫ
 ### 6. Việc ở các bên khác
 
 - **Sàn giả:** thêm chế độ drop (sản phẩm có `opens_at`, `closes_at`, `limit_per_user`). Dùng `/_admin/clock` có sẵn để test chuyển trạng thái mà không phải chờ.
-- **STATIX:** phải đưa `drop` ra `/api/shop/products` (ở repo STATIX, không phải repo này). Hiện giờ mở chỉ có trong HTML của trang landing, UCP không nên đọc từ đó.
+- **STATIX:** đã có `/api/drops/{number}` với `serverNow`, nên UCP dùng đồng hồ của sàn, không cần đồng hồ riêng. Còn thiếu một việc nhỏ ở repo STATIX: sản phẩm trong `/api/shop` chưa cho biết thuộc đợt nào, nên cần thêm `drop_number`. Đề xuất: STATIX thêm trường này, adapter gọi `/api/drops/{number}`.
 - **Adapter STATIX:** chuyển `drop` sang dạng chung. Liên kết tài khoản, checkout và đơn hàng của STATIX vẫn là việc riêng, chưa làm. Phần theo dõi không phụ thuộc vào chúng, nhưng chưa mua được trong đợt thì theo dõi chỉ để báo tin.
 
 ### Ngoài phạm vi
