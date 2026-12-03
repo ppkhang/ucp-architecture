@@ -101,7 +101,7 @@ def signin(monkeypatch):
             return httpx.Response(200, json={"id": "acct-1", "name": "khang"})
         return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "no"}})
 
-    app.state.platform_http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://localhost:3000")
+    monkeypatch.setattr(app.state, "platform_http", httpx.Client(transport=httpx.MockTransport(handler), base_url="http://localhost:3000"), raising=False)
     return seen
 
 
