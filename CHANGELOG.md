@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03: STATIX giữ chỗ (lát B)
+
+- `StatixAdapter` nay kế thừa `MockPlatformAdapter`: STATIX sao chép đường dẫn, dạng dữ liệu và định dạng lỗi của sàn giả, nên adapter chỉ đổi địa chỉ (`STATIX_BASE_URL/api/shop`), kết nối và timeout riêng, cùng vài mã lỗi thêm: `CAP_REACHED` thành `UCP_MAX_PER_USER`, `NOT_OPEN` thành `UCP_PRODUCT_UNAVAILABLE`, `NOT_ELIGIBLE` thành `UCP_FORBIDDEN` (kèm lời STATIX nói user phải làm gì trên website).
+- Báo giá, phí giao hàng, tạo giỏ (giữ chỗ), gia hạn và nhả giữ chỗ chạy được với `statix`. Đặt đơn, xem đơn và hủy đơn của `statix` vẫn trả `UCP_BAD_REQUEST` (lát C và D).
+- Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-03: Liên kết tài khoản STATIX (lát A)
 
 - Bảng đăng nhập theo từng sàn (`platform_auth` trong `ucp/common/config.py`): `auth_base`, `api_base`, `client_id`, `confirm_client_id`, `client_secret`. Sàn `mock` giữ giá trị cũ; `statix` dùng `STATIX_BASE_URL`, `STATIX_CLIENT_ID`, `STATIX_CONFIRM_CLIENT_ID` và `STATIX_CLIENT_SECRET`.
