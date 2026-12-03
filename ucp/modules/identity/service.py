@@ -10,7 +10,7 @@ import jwt
 from cryptography.fernet import Fernet, InvalidToken
 
 from ucp.adapters import PLATFORMS
-from ucp.common.config import get_settings
+from ucp.common.config import get_settings, platform_auth
 from ucp.common.db import connect
 from ucp.common.errors import ErrorCode, UCPError
 
@@ -79,7 +79,8 @@ def authenticate(authorization: str | None) -> str:
 def start_link(agent_id: str, platform_id: str) -> dict:
     if platform_id not in PLATFORMS:  # shared registry with the catalog
         raise UCPError(ErrorCode.NOT_FOUND, f"unknown platform {platform_id}")
-    if platform_id != "mock":  # the sign-in below is the mock shop's
+    auth = platform_auth(platform_id)
+    if not auth:
         raise UCPError(ErrorCode.BAD_REQUEST, f"account linking is not available for {platform_id} yet")
     s = get_settings()
     link_id, state = uuid.uuid4(), "l_" + secrets.token_urlsafe(24)  # "c_" states belong to the trade confirmation page
@@ -87,22 +88,25 @@ def start_link(agent_id: str, platform_id: str) -> dict:
         conn.execute("INSERT INTO identity.user_links (id, agent_id, platform_id, status, state, expires_at) "
                      "VALUES (%s, %s, %s, 'pending', %s, now() + make_interval(secs => %s))",
                      (link_id, agent_id, platform_id, state, LINK_TTL))
-    query = urlencode({"client_id": s.mock_client_id, "redirect_uri": f"{s.public_url}/oauth/callback",
+    query = urlencode({"client_id": auth.client_id, "redirect_uri": f"{s.public_url}/oauth/callback",
                        "state": state})
-    return {"link_id": str(link_id), "auth_url": f"{s.mock_base_url}/oauth/authorize?{query}", "expires_in": LINK_TTL}
+    return {"link_id": str(link_id), "auth_url": f"{auth.auth_base}/oauth/authorize?{query}", "expires_in": LINK_TTL}
 
 
-def platform_login(code: str, http: httpx.Client, client_id: str | None = None) -> tuple[str, dict]:
-    """Swap an OAuth code for the platform user id and tokens. The caller decides what to keep."""
-    s = get_settings()
+def platform_login(code: str, http: httpx.Client, platform_id: str, confirm: bool = False) -> tuple[str, dict]:
+    """Swap an OAuth code for the platform user id and tokens. The caller decides what to keep.
+    `confirm` uses the sign-in-only client of the confirmation page."""
+    s, auth = get_settings(), platform_auth(platform_id)
+    if not auth:
+        raise UCPError(ErrorCode.BAD_REQUEST, f"account linking is not available for {platform_id} yet")
     try:
-        r = http.post(f"{s.mock_base_url}/oauth/token", data={
+        r = http.post(f"{auth.auth_base}/oauth/token", data={
             "grant_type": "authorization_code", "code": code, "redirect_uri": f"{s.public_url}/oauth/callback",
-            "client_id": client_id or s.mock_client_id, "client_secret": s.mock_client_secret})
+            "client_id": auth.confirm_client_id if confirm else auth.client_id, "client_secret": auth.client_secret})
         if r.status_code != 200:
             raise UCPError(ErrorCode.BAD_REQUEST, "platform refused the authorization code")
         tokens = r.json()
-        me = http.get(f"{s.mock_base_url}/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+        me = http.get(f"{auth.api_base}/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
         me.raise_for_status()
     except httpx.HTTPError:
         raise UCPError(ErrorCode.PLATFORM_UNAVAILABLE, "platform did not answer") from None
@@ -114,10 +118,10 @@ def finish_link(state: str, code: str, http: httpx.Client) -> str:
     with connect() as conn:
         # state is single use: clear it as we read it
         link = conn.execute("UPDATE identity.user_links SET state = NULL WHERE state = %s AND status = 'pending' "
-                            "AND expires_at > now() RETURNING id", (state,)).fetchone()
+                            "AND expires_at > now() RETURNING id, platform_id", (state,)).fetchone()
     if not link:
         raise UCPError(ErrorCode.BAD_REQUEST, "unknown or expired link request")
-    platform_user, tokens = platform_login(code, http)
+    platform_user, tokens = platform_login(code, http, link["platform_id"])
     f = Fernet(get_settings().token_key)
     with connect() as conn:
         conn.execute("UPDATE identity.user_links SET status = 'active', platform_user = %s WHERE id = %s",
@@ -152,17 +156,21 @@ def _refresh(link_id: str, http: httpx.Client) -> None:
 
     shortcut: the token row stays locked across the platform call so two requests cannot spend the same refresh
     token; the call has a short timeout. Move to a queue if refreshes get slow."""
-    s, f, dead = get_settings(), Fernet(get_settings().token_key), False
+    f, dead = Fernet(get_settings().token_key), False
     with connect() as conn:
-        row = conn.execute("SELECT refresh_token, expires_at <= now() AS expired FROM identity.platform_tokens "
-                           "WHERE link_id = %s FOR UPDATE", (link_id,)).fetchone()
+        row = conn.execute("SELECT t.refresh_token, t.expires_at <= now() AS expired, l.platform_id "
+                           "FROM identity.platform_tokens t JOIN identity.user_links l ON l.id = t.link_id "
+                           "WHERE t.link_id = %s FOR UPDATE OF t", (link_id,)).fetchone()
         if not row or not row["expired"]:
             return  # gone, or another request refreshed while we waited for the lock
         refresh_token = _decrypt(row["refresh_token"])
+        auth = platform_auth(row["platform_id"])
+        if not auth:
+            raise UCPError(ErrorCode.INTERNAL_ERROR, "no sign-in settings for this platform")
         try:
-            r = http.post(f"{s.mock_base_url}/oauth/token", timeout=5, data={
+            r = http.post(f"{auth.auth_base}/oauth/token", timeout=5, data={
                 "grant_type": "refresh_token", "refresh_token": refresh_token,
-                "client_id": s.mock_client_id, "client_secret": s.mock_client_secret})
+                "client_id": auth.client_id, "client_secret": auth.client_secret})
         except httpx.HTTPError:
             raise UCPError(ErrorCode.PLATFORM_UNAVAILABLE, "platform did not answer") from None
         try:
