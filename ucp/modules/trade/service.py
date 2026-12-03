@@ -612,11 +612,20 @@ def save_refund_ref(conn: Any, order_id: Any, ref: str | None) -> None:
 
 # -- platform webhooks ----------------------------------------------------------
 
+def _webhook_setup(platform_id: str) -> tuple[str, str]:
+    """The header prefix a shop signs with, and the secret it shares with UCP."""
+    s = get_settings()
+    if platform_id == "mock":
+        return "x-mock-", s.mock_webhook_secret
+    if platform_id == "statix" and s.statix_webhook_secret:
+        return "x-statix-", s.statix_webhook_secret
+    raise UCPError(ErrorCode.NOT_FOUND, f"unknown platform {platform_id}")
+
+
 def receive_event(platform_id: str, headers: Any, body: bytes) -> None:
-    if platform_id != "mock":
-        raise UCPError(ErrorCode.NOT_FOUND, f"unknown platform {platform_id}")
-    ts, sig, event_id = (headers.get(h, "") for h in ("x-mock-timestamp", "x-mock-signature", "x-mock-event-id"))
-    expected = "sha256=" + hmac.new(get_settings().mock_webhook_secret.encode(), ts.encode() + b"." + body,
+    prefix, secret = _webhook_setup(platform_id)
+    ts, sig, event_id = (headers.get(prefix + h, "") for h in ("timestamp", "signature", "event-id"))
+    expected = "sha256=" + hmac.new(secret.encode(), ts.encode() + b"." + body,
                                     hashlib.sha256).hexdigest()  # over the raw bytes, not re-serialized JSON
     if not (ts.isdigit() and event_id and hmac.compare_digest(sig, expected)):
         raise UCPError(ErrorCode.UNAUTHORIZED, "bad webhook signature")

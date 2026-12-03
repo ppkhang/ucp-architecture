@@ -1,4 +1,4 @@
-"""Adapter for STATIX (a separate Next.js shop). Browsing, quotes, shipping and holds so far; orders come next.
+"""Adapter for STATIX (a separate Next.js shop). Browsing, quotes, shipping, holds and orders so far; cancel comes next.
 STATIX's /api/shop copies the mock shop's paths, shapes and error format, so this is the mock adapter with its own
 address, connection pool and a few more error codes (ADR-009)."""
 from typing import Any
@@ -41,8 +41,5 @@ class StatixAdapter(MockPlatformAdapter):
     def _not_yet(self, *_: Any, **__: Any) -> Any:
         raise UCPError(ErrorCode.BAD_REQUEST, NOT_YET)
 
-    # slices C and D
+    # slice D
     cancel_order = _not_yet
-    place_order = _not_yet
-    get_order_by_key = _not_yet
-    get_order = _not_yet

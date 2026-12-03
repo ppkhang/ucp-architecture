@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03: STATIX đặt đơn và thanh toán (lát C)
+
+- `place_order`, `get_order` và tra đơn theo khóa idempotency của `statix` chạy qua adapter kế thừa từ sàn giả. Hủy đơn vẫn chưa có (lát D).
+- Webhook: `receive_event` lấy tiền tố header và khóa bí mật theo từng sàn. STATIX ký bằng `X-Statix-Event-Id`, `X-Statix-Timestamp`, `X-Statix-Signature` và khóa `STATIX_WEBHOOK_SECRET` (trống thì từ chối, `UCP_NOT_FOUND`). Cùng công thức `sha256=HMAC(secret, ts + "." + body)` như sàn giả.
+- Circuit breaker cho mỗi sàn (`ucp/adapters/breaker.py`): sau 5 lần lỗi liên tiếp (không kết nối được, timeout, 5xx) thì từ chối ngay trong 15 giây rồi cho thử lại một lần. Lỗi 4xx không tính. Khi từ chối ngay, yêu cầu chưa rời UCP nên an toàn để thử lại (khác `PlatformTimeout`, luật cứng 5). Đã bỏ ghi chú "no circuit breaker yet" trong `mock/client.py`.
+- Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-03: STATIX giữ chỗ (lát B)
 
 - `StatixAdapter` nay kế thừa `MockPlatformAdapter`: STATIX sao chép đường dẫn, dạng dữ liệu và định dạng lỗi của sàn giả, nên adapter chỉ đổi địa chỉ (`STATIX_BASE_URL/api/shop`), kết nối và timeout riêng, cùng vài mã lỗi thêm: `CAP_REACHED` thành `UCP_MAX_PER_USER`, `NOT_OPEN` thành `UCP_PRODUCT_UNAVAILABLE`, `NOT_ELIGIBLE` thành `UCP_FORBIDDEN` (kèm lời STATIX nói user phải làm gì trên website).

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     statix_client_id: str = "ucp"
     statix_confirm_client_id: str = "ucp-confirm"
     statix_client_secret: str = ""  # unset = linking to STATIX is off. Must equal STATIX's UCP_CLIENT_SECRET
+    statix_webhook_secret: str = ""  # must equal STATIX's UCP_WEBHOOK_SECRET; unset = STATIX webhooks are refused
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"
