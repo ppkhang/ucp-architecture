@@ -63,15 +63,10 @@ def test_linking_refuses_without_touching_a_shop_while_no_secret_is_set(ucp, sho
     assert calls == []
 
 
-def test_cancel_is_still_refused_and_everything_else_exists():
+def test_every_contract_method_exists():
     adapter = get_adapter("statix", httpx.Client())
     contract = [n for n, v in vars(base.PlatformAdapter).items() if callable(v) and not n.startswith("_")]
-    refused = {"cancel_order"}  # slice D
-    assert refused < set(contract)
-    for name in refused:
-        with pytest.raises(UCPError, match="not available on statix yet"):
-            getattr(adapter, name)()
-    for name in set(contract) - refused:
+    for name in contract:
         assert callable(getattr(adapter, name))
 
 
@@ -262,3 +257,20 @@ def test_statix_webhooks_are_refused_while_no_secret_is_set(ucp, monkeypatch):
     body = b"{}"
     r = ucp.post("/v1/platform-events/statix", content=body, headers=signed("", body))
     assert (r.status_code, r.json()["error"]["code"]) == (404, "UCP_NOT_FOUND")
+
+
+def test_cancel_forwards_the_key_and_the_unpaid_only_flag_and_maps_order_paid():
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.path, request.headers.get("idempotency-key"), dict(request.url.params)))
+        if request.url.params.get("only_if_unpaid"):
+            return httpx.Response(409, json={"error": {"code": "ORDER_PAID", "message": "the user has to agree"}})
+        return httpx.Response(200, json={"order": {"id": "ST-ABC", "status": "cancelled"}, "refund_ref": "rf-1"})
+
+    a = adapter_for(handler)
+    assert a.cancel_order("tok", "ST-ABC", "k1")["refund_ref"] == "rf-1"
+    with pytest.raises(UCPError) as e:
+        a.cancel_order("tok", "ST-ABC", "k2", only_if_unpaid=True)
+    assert e.value.code.value == "UCP_CONFIRMATION_REQUIRED"
+    assert seen == [("/api/shop/orders/ST-ABC/cancel", "k1", {}), ("/api/shop/orders/ST-ABC/cancel", "k2", {"only_if_unpaid": "true"})]
