@@ -12,8 +12,11 @@ from pydantic import BaseModel, Field
 from mcp_server.ucp_client import UCPClient
 
 INSTRUCTIONS = """Shop through UCP for the user. There are two platforms. "mock" (the default) is a test shop where no money
-moves. "statix" is the STATIX store, browsing only: use search_products and get_product with platform_id="statix". You
-cannot link, order or pay there; send the user to the STATIX website. Its description says whether the drop is open.
+moves. "statix" is the STATIX store, which sells numbered units in drops, and you can buy from it the same way
+(platform_id="statix"; payment there is a pretend one). The product description says whether the drop is open: before it
+opens, or when only invited members may buy, create_checkout is refused (UCP_PRODUCT_UNAVAILABLE, UCP_FORBIDDEN) and
+the message says what the user has to do on the STATIX website, such as verifying a phone number or adding a default
+address. One unit of each product per buyer; a hold lasts about 10 minutes, so give the user the confirm_url at once.
 
 NEVER ask the user to tell you when they have confirmed or paid. Show the link, then wait with a tool call.
 
