@@ -1,4 +1,4 @@
-"""Adapter for STATIX (a separate Next.js shop). Browsing, quotes, shipping, holds and orders so far; cancel comes next.
+"""Adapter for STATIX (a separate Next.js shop). Everything the mock adapter does: browsing, quotes, shipping, holds, orders and cancel.
 STATIX's /api/shop copies the mock shop's paths, shapes and error format, so this is the mock adapter with its own
 address, connection pool and a few more error codes (ADR-009)."""
 from typing import Any
@@ -12,8 +12,6 @@ from ucp.common.errors import ErrorCode, UCPError
 TIMEOUT = 3.0
 # its own connection pool, so a STATIX that hangs cannot use up the connections to another shop (ADR-009)
 HTTP = httpx.Client()
-
-NOT_YET = "buying through UCP is not available on statix yet; the user can buy on the STATIX website"
 
 
 class StatixAdapter(MockPlatformAdapter):
@@ -37,9 +35,3 @@ class StatixAdapter(MockPlatformAdapter):
         if product_id in (".", ".."):
             raise UCPError(ErrorCode.NOT_FOUND, "product not found")
         return _product(self._call("GET", f"/products/{quote(product_id, safe='')}"), self.platform_id)
-
-    def _not_yet(self, *_: Any, **__: Any) -> Any:
-        raise UCPError(ErrorCode.BAD_REQUEST, NOT_YET)
-
-    # slice D
-    cancel_order = _not_yet

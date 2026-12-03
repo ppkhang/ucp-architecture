@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03: STATIX hủy đơn (lát D)
+
+- `cancel_order` của `statix` chạy qua adapter kế thừa: chưa trả tiền thì STATIX hủy ngay và mở bán lại số (`only_if_unpaid`), đã trả tiền thì chỉ hủy sau khi user đồng ý trên trang xác nhận (STATIX trả `ORDER_PAID`, UCP đổi thành `UCP_CONFIRMATION_REQUIRED`), số bị loại và ghi hoàn tiền (`refund_ref`).
+- Bỏ phần "chưa hỗ trợ" còn lại của `StatixAdapter`. Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-03: STATIX đặt đơn và thanh toán (lát C)
 
 - `place_order`, `get_order` và tra đơn theo khóa idempotency của `statix` chạy qua adapter kế thừa từ sàn giả. Hủy đơn vẫn chưa có (lát D).
