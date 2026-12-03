@@ -52,25 +52,73 @@ def test_a_wrong_address_or_a_dead_shop_is_unavailable_not_missing(ucp, shop):
         assert (r.status_code, r.json()["error"]["code"]) == (503, "UCP_PLATFORM_UNAVAILABLE")
 
 
-def test_linking_and_buying_refuse_without_touching_a_shop(ucp, shop):
+def test_linking_refuses_without_touching_a_shop_while_no_secret_is_set(ucp, shop, monkeypatch):
+    from ucp.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "statix_client_secret", "")  # a local .env may set it
     agent_id, _, auth = agent(ucp)
     calls = []
     shop(lambda request: calls.append(request) or httpx.Response(500))
     link = ucp.post(f"/v1/agents/{agent_id}/links", json={"platform_id": "statix"}, headers=auth)
     assert (link.status_code, link.json()["error"]["code"]) == (400, "UCP_BAD_REQUEST")
-    ship = get(ucp, "/v1/shipping/options", auth, city="HCM")
-    assert ship.json()["error"]["code"] in ("UCP_BAD_REQUEST", "UCP_NO_USER_LINK")
     assert calls == []
 
 
-def test_every_contract_method_exists_and_the_unbuilt_ones_refuse():
+def test_the_orders_side_is_still_refused_and_everything_else_exists():
     adapter = get_adapter("statix", httpx.Client())
     contract = [n for n, v in vars(base.PlatformAdapter).items() if callable(v) and not n.startswith("_")]
-    built = {"capabilities", "search_products", "get_product"}
-    assert built < set(contract)
-    for name in set(contract) - built:
+    refused = {"cancel_order", "place_order", "get_order_by_key", "get_order"}  # slices C and D
+    assert refused < set(contract)
+    for name in refused:
         with pytest.raises(UCPError, match="not available on statix yet"):
             getattr(adapter, name)()
+    for name in set(contract) - refused:
+        assert callable(getattr(adapter, name))
+
+
+def adapter_for(handler):
+    return statix_client.StatixAdapter(httpx.Client(transport=httpx.MockTransport(handler)), "http://shop.test")
+
+
+def test_checkout_calls_carry_the_buyers_token_and_the_mock_shops_shapes():
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, request.headers.get("authorization")))
+        if request.url.path == "/api/shop/checkouts":
+            return httpx.Response(201, json={"id": "co-1", "status": "open", "lines": [], "hold": {"held": True, "expires_at": "x"}})
+        if request.url.path == "/api/shop/shipping/options":
+            return httpx.Response(200, json={"items": [{"id": "standard", "name": "Standard", "fee": 30000, "eta_days": 3}]})
+        return httpx.Response(200, json={"id": "co-1", "status": "released"})
+
+    a = adapter_for(handler)
+    items = [{"variant_id": "ed-1", "qty": 1}]
+    assert a.create_checkout("tok", items, "HCM")["id"] == "co-1"
+    a.renew_hold("tok", "co-1")
+    a.release_hold("tok", "co-1")
+    assert a.shipping_options("HCM") == [{"method_id": "standard", "name": "Standard", "fee": 30000, "eta_days": 3}]
+    assert seen[:3] == [("POST", "/api/shop/checkouts", "Bearer tok"), ("POST", "/api/shop/checkouts/co-1/renew", "Bearer tok"),
+                        ("POST", "/api/shop/checkouts/co-1/release", "Bearer tok")]
+
+
+@pytest.mark.parametrize("shop_code,status,ucp_code", [
+    ("OUT_OF_STOCK", 409, "UCP_INSUFFICIENT_STOCK"), ("CAP_REACHED", 409, "UCP_MAX_PER_USER"),
+    ("NOT_OPEN", 409, "UCP_PRODUCT_UNAVAILABLE"), ("NOT_ELIGIBLE", 403, "UCP_FORBIDDEN"),
+    ("CHECKOUT_EXPIRED", 409, "UCP_CHECKOUT_EXPIRED"), ("SOMETHING_NEW", 500, "UCP_PLATFORM_UNAVAILABLE"),
+])
+def test_statix_refusals_map_to_ucp_codes(shop_code, status, ucp_code):
+    a = adapter_for(lambda r: httpx.Response(status, json={"error": {"code": shop_code, "message": "what to do"}}))
+    with pytest.raises(UCPError) as e:
+        a.create_checkout("tok", [{"variant_id": "ed-1", "qty": 1}], "HCM")
+    assert e.value.code.value == ucp_code
+    if shop_code == "NOT_ELIGIBLE":
+        assert "what to do" in str(e.value)  # STATIX's own words reach the buyer
+
+
+def test_a_refused_token_means_link_again():
+    a = adapter_for(lambda r: httpx.Response(401, json={"error": {"code": "UNAUTHORIZED", "message": "x"}}))
+    with pytest.raises(UCPError) as e:
+        a.create_checkout("tok", [{"variant_id": "ed-1", "qty": 1}], "HCM")
+    assert e.value.code.value == "UCP_LINK_EXPIRED"
 
 
 # -- signing in to STATIX (slice A). STATIX's OAuth side is tested in the STATIX repo; here it is faked over HTTP. --

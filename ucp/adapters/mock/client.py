@@ -25,6 +25,8 @@ ERRORS = {
 
 class MockPlatformAdapter:
     platform_id = "mock"
+    errors = ERRORS  # a shop with more error codes (statix) replaces this
+    timeout = TIMEOUT
 
     def __init__(self, http: httpx.Client, base_url: str):
         self.http, self.base = http, base_url.rstrip("/")
@@ -38,7 +40,7 @@ class MockPlatformAdapter:
             headers["Idempotency-Key"] = key
         try:
             r = self.http.request(method, self.base + path, json=json, params=params, headers=headers,
-                                  timeout=TIMEOUT)
+                                  timeout=self.timeout)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             raise UCPError(ErrorCode.PLATFORM_UNAVAILABLE, "platform did not answer") from None  # never reached it
         except httpx.HTTPError:
@@ -51,7 +53,7 @@ class MockPlatformAdapter:
             err = r.json()["error"]
         except (ValueError, KeyError, TypeError):
             err = {}
-        raise UCPError(ERRORS.get(err.get("code"), ErrorCode.PLATFORM_UNAVAILABLE),
+        raise UCPError(self.errors.get(err.get("code"), ErrorCode.PLATFORM_UNAVAILABLE),
                        err.get("message") or f"platform answered {r.status_code}")
 
     def capabilities(self) -> dict[str, Any]:
