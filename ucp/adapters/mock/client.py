@@ -4,11 +4,11 @@ from typing import Any
 import httpx
 
 from ucp.adapters.base import PlatformTimeout
+from ucp.adapters.breaker import breaker_for
 from ucp.common.errors import ErrorCode, UCPError
 
 TIMEOUT = 3.0  # own timeout per adapter, so a slow shop cannot hold a request for long
-# shortcut: no circuit breaker yet (each adapter has its own timeout and pool); add one per adapter before statix
-# takes orders or a shop is deployed that real users depend on
+# each adapter has its own timeout, pool and circuit breaker (ucp/adapters/breaker.py)
 
 
 # platform error code -> UCP error code; anything else is PLATFORM_UNAVAILABLE
@@ -38,13 +38,21 @@ class MockPlatformAdapter:
             headers["Authorization"] = f"Bearer {token}"
         if key:
             headers["Idempotency-Key"] = key
+        breaker = breaker_for(self.platform_id)
+        breaker.before()
         try:
             r = self.http.request(method, self.base + path, json=json, params=params, headers=headers,
                                   timeout=self.timeout)
         except (httpx.ConnectError, httpx.ConnectTimeout):
+            breaker.failure()
             raise UCPError(ErrorCode.PLATFORM_UNAVAILABLE, "platform did not answer") from None  # never reached it
         except httpx.HTTPError:
+            breaker.failure()
             raise PlatformTimeout() from None
+        if r.status_code >= 500:
+            breaker.failure()
+        else:
+            breaker.success()
         if r.status_code < 300:
             return r.json()
         if r.status_code == 401 and token:
