@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ucp import outbox
 from ucp.adapters import get_adapter
 from ucp.adapters.base import PlatformTimeout
-from ucp.common.config import get_settings
+from ucp.common.config import get_settings, platform_auth
 from ucp.common.db import connect
 from ucp.common.errors import ErrorCode, UCPError
 from ucp.modules.identity import service as identity
@@ -335,15 +335,22 @@ def _checkout(checkout_id: str, agent_id: str | None = None) -> dict:
     return row
 
 
-def _login_url(checkout_id: str | None = None, cancel_id: str | None = None) -> str:
+def _login_url(platform_id: str, checkout_id: str | None = None, cancel_id: str | None = None) -> str:
     """Send the user to the platform's login. The state is single use and tied to one checkout or cancel request."""
-    s, state = get_settings(), "c_" + secrets.token_urlsafe(24)
+    s, auth, state = get_settings(), platform_auth(platform_id), "c_" + secrets.token_urlsafe(24)
+    if not auth:
+        raise UCPError(ErrorCode.BAD_REQUEST, f"signing in to {platform_id} is not available yet")
     with connect() as conn:
         conn.execute("INSERT INTO trade.confirm_states (state, checkout_id, cancel_id, expires_at) "
                      "VALUES (%s, %s, %s, now() + make_interval(secs => %s))",
                      (state, checkout_id, cancel_id, CONFIRM_LOGIN_TTL))
-    return f"{s.mock_base_url}/oauth/authorize?" + urlencode(
-        {"client_id": s.mock_confirm_client_id, "redirect_uri": f"{s.public_url}/oauth/callback", "state": state})
+    return f"{auth.auth_base}/oauth/authorize?" + urlencode(
+        {"client_id": auth.confirm_client_id, "redirect_uri": f"{s.public_url}/oauth/callback", "state": state})
+
+
+def _cancel_platform(req: dict) -> str:
+    with connect() as conn:
+        return conn.execute("SELECT platform_id FROM trade.orders WHERE id = %s", (req["order_id"],)).fetchone()["platform_id"]
 
 
 def start_confirmation(proposal_id: str) -> str:
@@ -351,10 +358,11 @@ def start_confirmation(proposal_id: str) -> str:
     try:
         co = _checkout(proposal_id)
     except UCPError:
-        _require_pending_cancel(_cancel_request(proposal_id))
-        return _login_url(cancel_id=proposal_id)
+        req = _cancel_request(proposal_id)
+        _require_pending_cancel(req)
+        return _login_url(_cancel_platform(req), cancel_id=proposal_id)
     _require_open(co)
-    return _login_url(checkout_id=proposal_id)
+    return _login_url(co["platform_id"], checkout_id=proposal_id)
 
 
 def _snapshot_html(co: dict) -> str:
@@ -393,11 +401,12 @@ def confirm_login(state: str, code: str, http: httpx.Client) -> str:
                            "RETURNING checkout_id, cancel_id", (state,)).fetchone()
     if not row:
         raise UCPError(ErrorCode.BAD_REQUEST, "unknown or expired confirmation request")
-    # the shop's tokens are discarded, only the identity matters
-    user, _ = identity.platform_login(code, http, get_settings().mock_confirm_client_id)
     wrong_user = UCPError(ErrorCode.FORBIDDEN, "this shop account is not the one linked to the agent")
-    if row["cancel_id"]:
-        req = _cancel_request(str(row["cancel_id"]))
+    req = _cancel_request(str(row["cancel_id"])) if row["cancel_id"] else None
+    platform_id = _cancel_platform(req) if req else _checkout(str(row["checkout_id"]))["platform_id"]
+    # the shop's tokens are discarded, only the identity matters
+    user, _ = identity.platform_login(code, http, platform_id, confirm=True)
+    if req:
         _require_pending_cancel(req)
         if user != req["platform_user"]:
             raise wrong_user

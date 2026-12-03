@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03: Liên kết tài khoản STATIX (lát A)
+
+- Bảng đăng nhập theo từng sàn (`platform_auth` trong `ucp/common/config.py`): `auth_base`, `api_base`, `client_id`, `confirm_client_id`, `client_secret`. Sàn `mock` giữ giá trị cũ; `statix` dùng `STATIX_BASE_URL`, `STATIX_CLIENT_ID`, `STATIX_CONFIRM_CLIENT_ID` và `STATIX_CLIENT_SECRET`.
+- `start_link`, `platform_login`, `_refresh`, `_login_url` và `confirm_login` đọc bảng này theo sàn của liên kết hoặc của đơn. Bỏ kiểm tra "chỉ liên kết được với mock" (PR #14). Chưa đặt `STATIX_CLIENT_SECRET` thì liên kết STATIX vẫn trả `UCP_BAD_REQUEST`.
+- `platform_login` nhận thêm `platform_id` (bắt buộc) và `confirm` thay cho `client_id`.
+- Chưa làm: giữ chỗ, đặt hàng, hủy và webhook của STATIX (các lát B đến E). Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-02: Sàn STATIX (chỉ xem hàng)
 
 - Thêm `platform_id="statix"`: tìm kiếm và xem chi tiết sản phẩm qua adapter mới, cấu hình `STATIX_BASE_URL`. Adapter này có kết nối và timeout riêng (ADR-009).

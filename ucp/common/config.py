@@ -1,4 +1,5 @@
 import secrets
+from dataclasses import dataclass
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
@@ -20,7 +21,10 @@ class Settings(BaseSettings):
     token_key: str = Field(default_factory=lambda: Fernet.generate_key().decode())
     public_url: str = "http://localhost:8000"
     mock_base_url: str = "http://localhost:9000"
-    statix_base_url: str = "http://localhost:3000"  # the STATIX store (browsing only so far)
+    statix_base_url: str = "http://localhost:3000"  # the STATIX store
+    statix_client_id: str = "ucp"
+    statix_confirm_client_id: str = "ucp-confirm"
+    statix_client_secret: str = ""  # unset = linking to STATIX is off. Must equal STATIX's UCP_CLIENT_SECRET
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"
@@ -43,6 +47,27 @@ class Settings(BaseSettings):
         if info.field_name == "token_key":
             Fernet(v)  # not a Fernet key: refuse at startup instead of a 500 on the first link
         return v
+
+
+@dataclass(frozen=True)
+class PlatformAuth:
+    """How to sign users in at one shop: where its login page and its API are, and UCP's two clients there."""
+    auth_base: str
+    api_base: str
+    client_id: str
+    confirm_client_id: str  # signs the user in on the confirmation page only
+    client_secret: str
+
+
+def platform_auth(platform_id: str) -> PlatformAuth | None:
+    """None when UCP cannot sign users in at this shop (unknown, or no secret configured). Read at call time, so tests can change settings."""
+    s = get_settings()
+    if platform_id == "mock":
+        return PlatformAuth(s.mock_base_url, s.mock_base_url, s.mock_client_id, s.mock_confirm_client_id, s.mock_client_secret)
+    if platform_id == "statix" and s.statix_client_secret:
+        base = s.statix_base_url.rstrip("/")
+        return PlatformAuth(base, f"{base}/api/shop", s.statix_client_id, s.statix_confirm_client_id, s.statix_client_secret)
+    return None
 
 
 @lru_cache
