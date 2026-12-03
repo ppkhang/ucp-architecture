@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03: STATIX, hướng dẫn MCP và README (lát E)
+
+- Hướng dẫn của MCP server nói rõ có thể mua ở `statix` (thanh toán giả), khi nào bị từ chối và user phải làm gì trên website STATIX.
+- README: bảng STATIX cập nhật theo các lát A đến D; cách đặt `STATIX_CLIENT_SECRET` và `STATIX_WEBHOOK_SECRET`.
+- Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-03: STATIX hủy đơn (lát D)
 
 - `cancel_order` của `statix` chạy qua adapter kế thừa: chưa trả tiền thì STATIX hủy ngay và mở bán lại số (`only_if_unpaid`), đã trả tiền thì chỉ hủy sau khi user đồng ý trên trang xác nhận (STATIX trả `ORDER_PAID`, UCP đổi thành `UCP_CONFIRMATION_REQUIRED`), số bị loại và ghi hoàn tiền (`refund_ref`).
