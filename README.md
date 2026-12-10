@@ -47,7 +47,7 @@ Sau khi bảo vệ, thiết kế v1.0 được chạy thử với các kịch b�
 
 - **Phần A:** 19 điểm đính chính (số liệu và tên gọi lệch nhau giữa các phần).
 - **Phần B:** 18 điểm yếu thiết kế. Nguyên nhân gốc: Trade coi tồn kho, giá và đơn hàng là dữ liệu của UCP, trong khi sàn mới là bên nắm chúng.
-- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-010](docs/adr/).
+- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-011](docs/adr/).
 - **Phần D:** thứ tự hiện thực nếu xây UCP thành phần mềm chạy được.
 
 v1.1 là thiết kế sau bảo vệ, không thuộc báo cáo đã nộp. Đang hiện thực từng bước, xem mục [Hiện thực v1.1](#hiện-thực-v11-đang-xây). Thay đổi từng file ở [`CHANGELOG.md`](CHANGELOG.md).
@@ -144,7 +144,7 @@ Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_
 ### Architecture
 | File | Mô tả |
 |------|-------|
-| `docs/adr/` | 10 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 010 đề xuất v1.1) |
+| `docs/adr/` | 11 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 011 đề xuất v1.1) |
 | `deliverables/ADRs.docx` | Bản Word của các ADR |
 | `deliverables/C4Model.docx` | C4 Level 1 đến 3, Level 4 cho extension interfaces |
 | `deliverables/Bounded Context Map.docx` | Context map giữa 6 Bounded Context |
