@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-03: STATIX, hướng dẫn MCP và README (lát E)
+
+- Hướng dẫn của MCP server nói rõ có thể mua ở `statix` (thanh toán giả), khi nào bị từ chối và user phải làm gì trên website STATIX.
+- README: bảng STATIX cập nhật theo các lát A đến D; cách đặt `STATIX_CLIENT_SECRET` và `STATIX_WEBHOOK_SECRET`.
+- Không đổi UCP API hay hợp đồng.
+
+## 2026-12-03: STATIX hủy đơn (lát D)
+
+- `cancel_order` của `statix` chạy qua adapter kế thừa: chưa trả tiền thì STATIX hủy ngay và mở bán lại số (`only_if_unpaid`), đã trả tiền thì chỉ hủy sau khi user đồng ý trên trang xác nhận (STATIX trả `ORDER_PAID`, UCP đổi thành `UCP_CONFIRMATION_REQUIRED`), số bị loại và ghi hoàn tiền (`refund_ref`).
+- Bỏ phần "chưa hỗ trợ" còn lại của `StatixAdapter`. Không đổi UCP API hay hợp đồng.
+
+## 2026-12-03: STATIX đặt đơn và thanh toán (lát C)
+
+- `place_order`, `get_order` và tra đơn theo khóa idempotency của `statix` chạy qua adapter kế thừa từ sàn giả. Hủy đơn vẫn chưa có (lát D).
+- Webhook: `receive_event` lấy tiền tố header và khóa bí mật theo từng sàn. STATIX ký bằng `X-Statix-Event-Id`, `X-Statix-Timestamp`, `X-Statix-Signature` và khóa `STATIX_WEBHOOK_SECRET` (trống thì từ chối, `UCP_NOT_FOUND`). Cùng công thức `sha256=HMAC(secret, ts + "." + body)` như sàn giả.
+- Circuit breaker cho mỗi sàn (`ucp/adapters/breaker.py`): sau 5 lần lỗi liên tiếp (không kết nối được, timeout, 5xx) thì từ chối ngay trong 15 giây rồi cho thử lại một lần. Lỗi 4xx không tính. Khi từ chối ngay, yêu cầu chưa rời UCP nên an toàn để thử lại (khác `PlatformTimeout`, luật cứng 5). Đã bỏ ghi chú "no circuit breaker yet" trong `mock/client.py`.
+- Không đổi UCP API hay hợp đồng.
+
+## 2026-12-03: STATIX giữ chỗ (lát B)
+
+- `StatixAdapter` nay kế thừa `MockPlatformAdapter`: STATIX sao chép đường dẫn, dạng dữ liệu và định dạng lỗi của sàn giả, nên adapter chỉ đổi địa chỉ (`STATIX_BASE_URL/api/shop`), kết nối và timeout riêng, cùng vài mã lỗi thêm: `CAP_REACHED` thành `UCP_MAX_PER_USER`, `NOT_OPEN` thành `UCP_PRODUCT_UNAVAILABLE`, `NOT_ELIGIBLE` thành `UCP_FORBIDDEN` (kèm lời STATIX nói user phải làm gì trên website).
+- Báo giá, phí giao hàng, tạo giỏ (giữ chỗ), gia hạn và nhả giữ chỗ chạy được với `statix`. Đặt đơn, xem đơn và hủy đơn của `statix` vẫn trả `UCP_BAD_REQUEST` (lát C và D).
+- Không đổi UCP API hay hợp đồng.
+
+## 2026-12-03: Liên kết tài khoản STATIX (lát A)
+
+- Bảng đăng nhập theo từng sàn (`platform_auth` trong `ucp/common/config.py`): `auth_base`, `api_base`, `client_id`, `confirm_client_id`, `client_secret`. Sàn `mock` giữ giá trị cũ; `statix` dùng `STATIX_BASE_URL`, `STATIX_CLIENT_ID`, `STATIX_CONFIRM_CLIENT_ID` và `STATIX_CLIENT_SECRET`.
+- `start_link`, `platform_login`, `_refresh`, `_login_url` và `confirm_login` đọc bảng này theo sàn của liên kết hoặc của đơn. Bỏ kiểm tra "chỉ liên kết được với mock" (PR #14). Chưa đặt `STATIX_CLIENT_SECRET` thì liên kết STATIX vẫn trả `UCP_BAD_REQUEST`.
+- `platform_login` nhận thêm `platform_id` (bắt buộc) và `confirm` thay cho `client_id`.
+- Chưa làm: giữ chỗ, đặt hàng, hủy và webhook của STATIX (các lát B đến E). Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-02: Sàn STATIX (chỉ xem hàng)
 
 - Thêm `platform_id="statix"`: tìm kiếm và xem chi tiết sản phẩm qua adapter mới, cấu hình `STATIX_BASE_URL`. Adapter này có kết nối và timeout riêng (ADR-009).

@@ -11,6 +11,15 @@ from ucp.common.config import get_settings
 from ucp.common.db import connect
 
 
+@pytest.fixture(autouse=True)
+def _fresh_breakers():
+    """A shop that failed on purpose in one test must not make the next test fail fast."""
+    from ucp.adapters.breaker import reset
+    reset()
+    yield
+    reset()
+
+
 @pytest.fixture
 def ucp():
     shop = TestClient(create_shop(Config(webhook_secret=get_settings().mock_webhook_secret)))

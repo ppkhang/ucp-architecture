@@ -47,14 +47,14 @@ Sau khi bảo vệ, thiết kế v1.0 được chạy thử với các kịch b�
 
 - **Phần A:** 19 điểm đính chính (số liệu và tên gọi lệch nhau giữa các phần).
 - **Phần B:** 18 điểm yếu thiết kế. Nguyên nhân gốc: Trade coi tồn kho, giá và đơn hàng là dữ liệu của UCP, trong khi sàn mới là bên nắm chúng.
-- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-010](docs/adr/).
+- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-011](docs/adr/).
 - **Phần D:** thứ tự hiện thực nếu xây UCP thành phần mềm chạy được.
 
 v1.1 là thiết kế sau bảo vệ, không thuộc báo cáo đã nộp. Đang hiện thực từng bước, xem mục [Hiện thực v1.1](#hiện-thực-v11-đang-xây). Thay đổi từng file ở [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Hiện thực v1.1 (đang xây)
 
-> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 chưa làm. Mua hàng chỉ chạy với sàn giả (`mock_platform/`). Sàn thứ hai là [STATIX](#sàn-thử-nghiệm-statix), hiện chỉ xem hàng. Nối với Claude: xem phần MCP server bên dưới.
+> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 chưa làm. Mua hàng chỉ chạy với sàn giả (`mock_platform/`). Sàn thứ hai là [STATIX](#sàn-thử-nghiệm-statix): xem, giữ chỗ, đặt, trả (giả) và hủy đều chạy thử được trên máy. Nối với Claude: xem phần MCP server bên dưới.
 
 Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bước). Python 3.12, FastAPI, modular monolith.
 
@@ -91,14 +91,19 @@ Compose không khởi động nếu thiếu `JWT_SECRET` hoặc `TOKEN_KEY`: hai
 
 ### Sàn thử nghiệm: STATIX
 
-[STATIX](https://github.com/ppkhang/STATIX) là một cửa hàng riêng (Next.js, Postgres) bán các đợt hàng đánh số, được làm để thử UCP. Đây là sàn thứ hai sau sàn giả, nối qua adapter ở [`ucp/adapters/statix/`](ucp/adapters/statix/). STATIX chưa deploy và chưa có thanh toán thật.
+[STATIX](https://github.com/ppkhang/STATIX) là một cửa hàng riêng (Next.js, Postgres) bán các đợt hàng đánh số, được làm để thử UCP. Đây là sàn thứ hai sau sàn giả, nối qua adapter ở [`ucp/adapters/statix/`](ucp/adapters/statix/). STATIX chưa deploy và chỉ có thanh toán giả (không có tiền thật).
 
 | Việc qua UCP với `platform_id=statix` | Trạng thái |
 |---|---|
-| Tìm kiếm, chi tiết sản phẩm, giá, tồn kho | Xong. Đã chạy thử qua UCP API với STATIX trên máy, chưa thử từ Agent qua MCP |
-| Liên kết tài khoản, phí giao hàng, checkout, đơn hàng, hủy, webhook | Chưa làm, UCP trả `UCP_BAD_REQUEST` |
+| Tìm kiếm, chi tiết sản phẩm, giá, tồn kho | Xong |
+| Liên kết tài khoản (OAuth), báo giá, phí giao hàng | Xong |
+| Giữ chỗ (checkout), gia hạn, nhả | Xong. Mỗi sản phẩm một số cho mỗi người, giữ khoảng 10 phút |
+| Đặt đơn, trả tiền (giả), xem đơn | Xong. STATIX báo qua webhook có chữ ký; mất webhook thì UCP tự hỏi lại trong khoảng 30 giây |
+| Hủy đơn | Xong. Chưa trả tiền thì hủy ngay; đã trả thì user đồng ý trên trang xác nhận, số bị loại và có hoàn tiền |
 
-Đã biết: đợt bán chưa mở vẫn báo `in_stock` (chỉ mô tả sản phẩm cho biết); adapter chưa có circuit breaker.
+Đã chạy thử qua UCP API (REST) với STATIX trên máy, cả hai app cùng chạy; chưa thử từ Agent qua MCP. Mỗi sàn có circuit breaker riêng (5 lần lỗi liên tiếp thì từ chối 15 giây). Chưa làm: thanh toán thật, chọn địa chỉ trên trang xác nhận (STATIX dùng địa chỉ mặc định của user), hoàn tiền nhiều bước.
+
+Cấu hình (`.env`): `STATIX_CLIENT_SECRET` và `STATIX_WEBHOOK_SECRET` phải bằng `UCP_CLIENT_SECRET` và `UCP_WEBHOOK_SECRET` của STATIX; bỏ trống thì liên kết hoặc webhook STATIX bị tắt.
 
 Chạy thử: bật STATIX theo README của nó (mặc định cổng 3000), đặt `STATIX_BASE_URL` trong `.env` nếu khác `http://localhost:3000`, rồi gọi `/v1/products?platform_id=statix`.
 
@@ -139,7 +144,7 @@ Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_
 ### Architecture
 | File | Mô tả |
 |------|-------|
-| `docs/adr/` | 10 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 010 đề xuất v1.1) |
+| `docs/adr/` | 11 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 011 đề xuất v1.1) |
 | `deliverables/ADRs.docx` | Bản Word của các ADR |
 | `deliverables/C4Model.docx` | C4 Level 1 đến 3, Level 4 cho extension interfaces |
 | `deliverables/Bounded Context Map.docx` | Context map giữa 6 Bounded Context |
