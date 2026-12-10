@@ -13,8 +13,11 @@ from mcp_server.ucp_client import UCPClient
 
 INSTRUCTIONS = """Shop through UCP for the user. There are two platforms. "mock" (the default) is a test shop where no money
 moves. "statix" is the STATIX store, which sells numbered units in drops, and you can buy from it the same way
-(platform_id="statix"; payment there is a pretend one). The product description says whether the drop is open: before it
-opens, or when only invited members may buy, create_checkout is refused (UCP_PRODUCT_UNAVAILABLE, UCP_FORBIDDEN) and
+(platform_id="statix"; payment there is a pretend one). A product sold in a drop has a `drop` field (state, opens_at)
+or says so in its description. When its availability_type is "upcoming", tell the user when it opens, offer to watch it
+with watch_drop, and do not promise they can buy it. Never search again and again to wait: watch, then get_events. On
+DropOpened tell the user, and create_checkout only if they want to buy. Before a drop opens, or when only invited
+members may buy, create_checkout is refused (UCP_PRODUCT_UNAVAILABLE, UCP_FORBIDDEN) and
 the message says what the user has to do on the STATIX website, such as verifying a phone number or adding a default
 address. One unit of each product per buyer; a hold lasts about 10 minutes, so give the user the confirm_url at once.
 
@@ -99,7 +102,8 @@ def build_server(ucp: UCPClient, **settings: Any) -> MCPServer:
 
     @mcp.tool(annotations=READ)
     def get_events(after: int = 0, limit: int = 50) -> dict:
-        """What happened since event number `after`, such as OrderPlaced. Remember the highest seq you saw."""
+        """What happened since event number `after`, such as OrderPlaced or DropOpened. Remember the highest seq you
+        saw. Without a linked account only drop events show."""
         return ucp.call("GET", "/v1/events", params={"after": after, "limit": limit})
 
     # -- one tool per intent ------------------------------------------------
@@ -132,6 +136,17 @@ def build_server(ucp: UCPClient, **settings: Any) -> MCPServer:
     def cancel_checkout(checkout_id: str, idempotency_key: str | None = None) -> dict:
         """Drop a checkout that was not ordered and release the shop's hold."""
         return ucp.intent("cancel_checkout", {"checkout_id": checkout_id}, idempotency_key)
+
+    @mcp.tool()
+    def watch_drop(product_id: str, platform_id: str = "mock", idempotency_key: str | None = None) -> dict:
+        """Ask to be told when a drop opens, sells out, closes or moves. Needs no linked account and buys nothing.
+        The news arrives in get_events."""
+        return ucp.intent("watch_drop", {"platform_id": platform_id, "product_id": product_id}, idempotency_key)
+
+    @mcp.tool()
+    def unwatch_drop(product_id: str, platform_id: str = "mock", idempotency_key: str | None = None) -> dict:
+        """Stop watching a drop."""
+        return ucp.intent("unwatch_drop", {"platform_id": platform_id, "product_id": product_id}, idempotency_key)
 
     def when_the_user_agrees(method: str, params: dict, key: str | None, wait: bool) -> dict:
         """Send the intent, and while UCP says the user has not agreed, try again until they do or time is up.

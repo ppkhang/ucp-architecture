@@ -244,11 +244,11 @@ Theo [`docs/UCP_v1.1_Addendum.md`](../docs/UCP_v1.1_Addendum.md) và ADR-006 đ�
 - `PlatformAdapter`: `createCheckout` và `getQuote` nhận thêm hình thức giao và mã giảm giá; thêm method `shippingOptions(region)` cho `GET /shipping/options` (`city` là region của sàn).
 
 ### Event (`/events/stream`, `/events?after={seq}`)
-- Cả hai endpoint cần UserLink (403 `UCP_NO_USER_LINK`). Tham số hoặc `Last-Event-ID` sai trả 400 `UCP_BAD_REQUEST`.
+- Từ v1.2 hai endpoint không cần UserLink; Agent chưa liên kết chỉ nhận event đợt bán (xem mục v1.2). Tham số hoặc `Last-Event-ID` sai trả 400 `UCP_BAD_REQUEST`.
 - Mỗi event: `{ seq, event_id, event_type, payload, occurred_at }`, `seq` tăng theo từng Agent.
 - Payload đổi trạng thái đơn dùng `status` và `previous`, thay cho `new_status` và `old_status` trong ví dụ v1.0.
 - Stream gửi `id: <seq>` và `retry:`. Kết nối lại với header `Last-Event-ID` để nhận tiếp. Không có header thì chỉ nhận event mới.
-- Server đóng stream sau một thời hạn, và khi token hết hạn, Agent bị suspend hoặc đã hủy liên kết.
+- Server đóng stream sau một thời hạn, và khi token hết hạn hoặc Agent bị suspend. Hủy liên kết thì stream vẫn mở nhưng không còn gửi event đơn hàng.
 - Hiện thực hiện tại: mỗi stream đang mở đọc log của Notification mỗi giây, chưa dùng fanout queue theo từng instance như addendum C5.
 
 ### Mã lỗi mới
@@ -262,3 +262,23 @@ Theo [`docs/UCP_v1.1_Addendum.md`](../docs/UCP_v1.1_Addendum.md) và ADR-006 đ�
 | 403 | UCP_LINK_EXPIRED | Token của sàn hết hạn, cần liên kết lại |
 
 Tổng v1.1: 23 error codes.
+
+---
+
+## v1.2: đợt bán giới hạn (drop), [ADR-011](../docs/adr/ADR-011-drop-support.md)
+
+### Catalog
+- Sản phẩm bán theo đợt có thêm `drop`: `{ number, state, early_access_at, opens_at, closes_at, requires, limit_per_user }`, với `state` là `upcoming`, `early_access`, `open`, `sold_out` hoặc `closed`, luôn lấy từ sàn.
+- `availability_type` thêm `upcoming` (đợt chưa mở cho mọi người: `upcoming` hoặc `early_access`). `sold_out` và `closed` là `out_of_stock`.
+
+### Intent mới (`POST /v1/intent`, bắt buộc `Idempotency-Key`)
+
+| Method | Params | Kết quả |
+|---|---|---|
+| `watch_drop` | `platform_id`, `product_id` | `{ watch_id, platform_id, product_id, watching: true, drop }` |
+| `unwatch_drop` | `platform_id`, `product_id` | `{ platform_id, product_id, watching: false, removed }` |
+
+Chỉ cần `read_catalog`, không cần UserLink. Sản phẩm không phải drop hoặc đã `sold_out` / `closed`: `UCP_BAD_REQUEST`. Theo dõi lại cùng sản phẩm trả về theo dõi cũ. Quá 20 theo dõi mỗi Agent: `UCP_QUOTA_EXCEEDED`.
+
+### Event mới
+`DropOpened`, `DropSoldOut`, `DropClosed`, `DropRescheduled`. Payload: `{ watch_id, platform_id, product_id, state, opens_at }`. Đọc qua `/events` và `/events/stream` chỉ cần token; Agent không có `view_order` chỉ nhận bốn event này.

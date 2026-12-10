@@ -7,6 +7,7 @@ import httpx
 
 from ucp import outbox
 from ucp.common.config import get_settings
+from ucp.modules.catalog import drops
 from ucp.modules.trade import workers as trade
 
 log = logging.getLogger("ucp.workers")
@@ -16,6 +17,7 @@ def run_once(http: httpx.Client) -> dict[str, int]:
     """Expiry first: it never depends on the relay or a broker (rule 10)."""
     steps = {"expired": lambda: trade.expire_checkouts(http),
              "synced": lambda: trade.sync_orders(http, get_settings().sync_min_age_seconds),
+             "drops": lambda: drops.check_drops(http),
              "relayed": outbox.relay}
     result = {}
     for name, step in steps.items():

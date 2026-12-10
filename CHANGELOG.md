@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: v1.2 phần A, theo dõi đợt bán (ADR-011)
+
+- Catalog: sản phẩm bán theo đợt có trường `drop`; `availability_type` thêm `upcoming`.
+- Intent mới `watch_drop`, `unwatch_drop` (chỉ cần `read_catalog`); 2 tool MCP tương ứng (16 tool).
+- DropWatcher: hỏi sàn một lần cho mỗi sản phẩm dù nhiều Agent theo dõi; 4 event `Drop*` qua `catalog.outbox`.
+- `/events` và `/events/stream` không còn đòi UserLink: Agent chưa liên kết chỉ nhận event `Drop*`; hủy liên kết thì event đơn hàng ngừng ngay.
+- Sàn giả có chế độ drop (`POST /_admin/products/{id}/drop`). STATIX chưa gửi dữ liệu `drop` qua `/api/shop`, nên với STATIX tính năng này chưa chạy.
+
 ## 2026-12-03: STATIX, hướng dẫn MCP và README (lát E)
 
 - Hướng dẫn của MCP server nói rõ có thể mua ở `statix` (thanh toán giả), khi nào bị từ chối và user phải làm gì trên website STATIX.

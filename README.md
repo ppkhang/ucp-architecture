@@ -69,7 +69,7 @@ Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bư�
 | 7 | Độ tin cậy: outbox, ExpiryWorker, OrderSyncWorker (đối soát + poll đơn), làm mới token nền tảng, retry idempotency kẹt | Xong |
 | 8 | Notification: log event theo từng agent, SSE `/v1/events/stream`, phát lại `/v1/events?after=` | Xong |
 | 9 | Hủy đơn (đơn đã trả tiền qua trang xác nhận; bấm đồng ý là thực hiện luôn), `select_shipping_method`, `apply_promotion`, `extend_checkout`, `cancel_checkout`, BR-26 | Xong |
-| 10 | MCP server (`mcp_server/`): 14 tool, stdio và Streamable HTTP có OAuth | Xong. Đã thử trong Claude chat qua custom connector; thay đổi cuối (bấm đồng ý là thực hiện luôn) mới qua test tự động |
+| 10 | MCP server (`mcp_server/`): 16 tool, stdio và Streamable HTTP có OAuth | Xong. Đã thử trong Claude chat qua custom connector; thay đổi cuối (bấm đồng ý là thực hiện luôn) mới qua test tự động |
 | 11 | Deploy | Chưa làm |
 
 Chạy thử:

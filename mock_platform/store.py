@@ -119,6 +119,7 @@ class Platform:
         self.clock_offset = timedelta()
         self.rng = random.Random(self.config.seed)
         self.products: dict[str, dict[str, Any]] = {}
+        self.drops: dict[str, dict[str, Any]] = {}  # product id -> limited sale times (ADR-011); none seeded
         self.variants: dict[str, Variant] = {}
         self.users: dict[str, dict[str, Any]] = {}
         self.clients: dict[str, dict[str, Any]] = {}
@@ -211,15 +212,40 @@ class Platform:
             "hosted_confirmation_page": False,
             "cod": False,
             "partial_cancel": False,
+            "drops": True,
         }
 
+    def drop_state(self, product_id: str) -> str | None:
+        """The same states and rules as STATIX's drop-status.ts, on the shop's own clock."""
+        d = self.drops.get(product_id)
+        if not d:
+            return None
+        now = self.now()
+        reached = lambda t: t is not None and t <= now  # noqa: E731
+        if reached(d["close_at"]):
+            return "closed"
+        if not reached(d["public_at"]) and not reached(d["early_access_at"]):
+            return "scheduled"
+        if sum(v.available for v in self.variants.values() if v.product_id == product_id) == 0:
+            return "sold_out"
+        return "public" if reached(d["public_at"]) else "early_access"
+
     def product_view(self, p: dict[str, Any]) -> dict[str, Any]:
+        state = self.drop_state(p["id"])
+        shut = state in ("scheduled", "closed")  # nothing can be bought before the opening or after the close
         variants = [
-            {"id": v.id, "name": v.name, "price": v.price, "in_stock": v.available > 0, "available": v.available}
+            {"id": v.id, "name": v.name, "price": v.price, "in_stock": v.available > 0 and not shut,
+             "available": 0 if shut else v.available}
             for v in self.variants.values()
             if v.product_id == p["id"]
         ]
-        return {**p, "variants": variants}
+        view = {**p, "variants": variants}
+        if state:
+            d = self.drops[p["id"]]
+            view["drop"] = {"number": d["number"], "state": state, "limit_per_user": d["limit_per_user"],
+                            "requires": ["invite"] if state == "early_access" else [],
+                            **{k: self.iso(d[k]) for k in ("early_access_at", "public_at", "close_at")}}
+        return view
 
     def search(self, q: str) -> list[dict[str, Any]]:
         q = q.strip().lower()
@@ -291,6 +317,11 @@ class Platform:
         price = self._price(items, region, method, promo)
         lines = price["lines"]
         for ln in lines:
+            state = self.drop_state(self.variants[ln["variant_id"]].product_id)
+            if state in ("scheduled", "closed"):
+                raise PlatformError(409, "NOT_OPEN", "the drop is not open" if state == "scheduled" else "the drop is closed")
+            if state == "early_access":  # shortcut: the mock has no invites, so early access is closed to everyone
+                raise PlatformError(403, "NOT_ELIGIBLE", "this drop is open to invited members only")
             if ln["available"] < ln["quantity"]:
                 raise PlatformError(409, "OUT_OF_STOCK", f"{ln['variant_id']}: only {ln['available']} left")
         co = Checkout(

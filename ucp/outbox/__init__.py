@@ -9,7 +9,7 @@ from typing import Any
 from ucp.common.db import connect
 
 log = logging.getLogger("ucp.outbox")
-SCHEMAS = ("trade",)  # one outbox per context that emits events; table names below come from this list only
+SCHEMAS = ("trade", "catalog")  # one outbox per context that emits events; table names below come from this list only
 HANDLERS: list[Callable[[dict[str, Any]], None]] = []  # consumers register here. They must dedupe on event["id"].
 
 

@@ -20,7 +20,13 @@ ERRORS = {
     "IDEMPOTENCY_CONFLICT": ErrorCode.IDEMPOTENCY_CONFLICT,
     "CANNOT_CANCEL": ErrorCode.CANNOT_CANCEL,
     "ORDER_PAID": ErrorCode.CONFIRMATION_REQUIRED,
+    # a limited sale (ADR-011) that is not open, or open only to some buyers; the message says what to do
+    "NOT_OPEN": ErrorCode.PRODUCT_UNAVAILABLE,
+    "NOT_ELIGIBLE": ErrorCode.FORBIDDEN,
 }
+# the shop's drop state -> UCP's (ADR-011). STATIX and the mock shop use the same names
+DROP_STATES = {"scheduled": "upcoming", "early_access": "early_access", "public": "open", "sold_out": "sold_out",
+               "closed": "closed"}
 
 
 class MockPlatformAdapter:
@@ -125,6 +131,9 @@ def _product(p: dict[str, Any], platform_id: str = "mock") -> dict[str, Any]:
     variants = p["variants"]
     in_stock = [v for v in variants if v["available"] > 0]
     availability = ("out_of_stock" if not in_stock else "in_stock" if len(in_stock) == len(variants) else "partial")
+    drop = _drop(p.get("drop"))
+    if drop and drop["state"] != "open":
+        availability = "upcoming" if drop["state"] in ("upcoming", "early_access") else "out_of_stock"
     return {
         "product_id": p["id"],
         "platform_id": platform_id,
@@ -137,4 +146,17 @@ def _product(p: dict[str, Any], platform_id: str = "mock") -> dict[str, Any]:
         "available_qty": sum(v["available"] for v in variants),
         "variants": [{"variant_id": v["id"], "name": v["name"], "selling_price": v["price"],
                       "available_qty": v["available"]} for v in variants],
+        **({"drop": drop} if drop else {}),
     }
+
+
+def _drop(d: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The state is the shop's, never worked out from UCP's clock (ADR-011, hard rule 1)."""
+    if not d:
+        return None
+    state = DROP_STATES.get(d.get("state"))
+    if state is None:
+        raise UCPError(ErrorCode.PLATFORM_UNAVAILABLE, f"platform sent an unknown drop state {d.get('state')!r}")
+    return {"number": d.get("number"), "state": state, "early_access_at": d.get("early_access_at"),
+            "opens_at": d.get("public_at"), "closes_at": d.get("close_at"), "requires": d.get("requires") or [],
+            "limit_per_user": d.get("limit_per_user")}

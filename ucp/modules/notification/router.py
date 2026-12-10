@@ -15,18 +15,17 @@ router = APIRouter()
 HEARTBEAT = 15  # seconds of silence before a comment line, so proxies and dead clients are noticed
 
 
-def reader(authorization: str | None = Header(None)) -> str:
-    """Order events need the same right as reading an order (hard rule 11)."""
+def reader(authorization: str | None = Header(None)) -> tuple[str, bool]:
+    """Any agent reads drop events (read_catalog, ADR-011). Order events need the same right as reading an order
+    (hard rule 11), so the second value says whether this agent may see everything."""
     agent_id = identity.authenticate(authorization)
-    if "view_order" not in identity.permissions(agent_id):
-        raise UCPError(ErrorCode.NO_USER_LINK, "link a user account first")
-    return agent_id
+    return agent_id, "view_order" in identity.permissions(agent_id)
 
 
 @router.get("/v1/events")
 def replay(after: int = Query(ge=0, le=2**63 - 1), limit: int = Query(100, ge=1, le=500),
-           agent_id: str = Depends(reader)) -> dict:
-    return {"events": service.events_after(agent_id, after, limit)}
+           who: tuple[str, bool] = Depends(reader)) -> dict:
+    return {"events": service.events_after(who[0], after, limit, who[1])}
 
 
 async def _stream(authorization: str, agent_id: str, cursor: int) -> AsyncIterator[str]:
@@ -37,11 +36,11 @@ async def _stream(authorization: str, agent_id: str, cursor: int) -> AsyncIterat
     sent = time.monotonic()
     yield "retry: 1000\n\n"
     while True:
-        try:  # session and link are checked again on every poll: expiry, suspension or unlink ends the stream
-            await asyncio.to_thread(reader, authorization)
+        try:  # checked again on every poll: expiry or suspension ends the stream, unlink hides order events
+            _, everything = await asyncio.to_thread(reader, authorization)
         except UCPError:
             return
-        events = await asyncio.to_thread(service.events_after, agent_id, cursor, 100)
+        events = await asyncio.to_thread(service.events_after, agent_id, cursor, 100, everything)
         for e in events:
             cursor = e["seq"]
             sent = time.monotonic()
@@ -56,8 +55,9 @@ async def _stream(authorization: str, agent_id: str, cursor: int) -> AsyncIterat
 
 @router.get("/v1/events/stream")
 def stream(authorization: str | None = Header(None), last_event_id: str | None = Header(None),
-           agent_id: str = Depends(reader)) -> StreamingResponse:
+           who: tuple[str, bool] = Depends(reader)) -> StreamingResponse:
     """A new stream sends only new events; Last-Event-ID resumes after that seq."""
+    agent_id = who[0]
     if last_event_id is None:
         cursor = service.last_seq(agent_id)
     elif last_event_id.isascii() and last_event_id.isdigit() and len(last_event_id) < 19:
