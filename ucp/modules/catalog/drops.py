@@ -97,13 +97,15 @@ def _event(row: dict, drop: dict[str, Any] | None) -> str | None:
 
 
 def check_drops(http: httpx.Client) -> int:
-    """DropWatcher. Claims due watches and pushes them back (so other instances skip them), commits, then asks the
-    shop once per product however many agents watch it, so watchers add no load at the opening."""
+    """DropWatcher. When any watch of a product is due, claims every watch of that product and pushes them back (so
+    other instances skip them), commits, then asks the shop once. All watchers of a product share one schedule, so
+    the poll floor holds per product however many agents watch it."""
     lease = get_settings().drop_poll_open_seconds  # a shop that does not answer is asked again after this
     with connect() as conn:
         rows = conn.execute(
             "UPDATE catalog.drop_watches SET next_check_at = now() + make_interval(secs => %s) WHERE id IN ("
-            "SELECT id FROM catalog.drop_watches WHERE next_check_at <= now() ORDER BY next_check_at LIMIT 200 "
+            "SELECT id FROM catalog.drop_watches WHERE (platform_id, product_id) IN ("
+            "SELECT DISTINCT platform_id, product_id FROM catalog.drop_watches WHERE next_check_at <= now() LIMIT 50) "
             "FOR UPDATE SKIP LOCKED) RETURNING id, platform_id, product_id", (lease,)).fetchall()
     products: dict[tuple[str, str], list] = {}
     for r in rows:

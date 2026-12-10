@@ -55,7 +55,7 @@ Như B, thêm intent `watch_drop` để UCP theo dõi giúp và báo cho Agent k
 ### 2. Intent `watch_drop` và `unwatch_drop`
 
 - `POST /v1/intent` với `method: watch_drop`, `params: {platform_id, product_id}`. Bắt buộc `Idempotency-Key` (quy tắc cứng 4). `unwatch_drop` cùng tham số.
-- Chỉ nhận sản phẩm có `drop` với `state` là `upcoming` hoặc `open`. Sản phẩm không phải drop hoặc đã `sold_out` / `closed`: `UCP_BAD_REQUEST`.
+- Chỉ nhận sản phẩm có `drop` với `state` là `upcoming`, `early_access` hoặc `open` (`early_access` thêm khi làm: người chưa được mời vẫn cần biết lúc mở công khai). Sản phẩm không phải drop hoặc đã `sold_out` / `closed`: `UCP_BAD_REQUEST`.
 - Mỗi Agent tối đa **20** theo dõi cùng lúc, vượt thì `UCP_QUOTA_EXCEEDED`.
 - **Không cần UserLink**, chỉ cần `read_catalog` (Khang quyết định 10/12/2026). Trạng thái đợt bán là thông tin công khai, theo dõi thuộc về Agent chứ không thuộc về người dùng, và việc mua vẫn cần liên kết và trang xác nhận như cũ. Agent có thể hứa báo tin trước khi người dùng có tài khoản trên sàn. Theo dõi còn đến khi `unwatch_drop` hoặc đợt bán kết thúc; gỡ liên kết không ảnh hưởng.
 - Bảng `catalog.drop_watches` (agent, nền tảng, sản phẩm, trạng thái đã biết, lần kiểm tra cuối). Mỗi Agent chỉ có một theo dõi cho một sản phẩm.

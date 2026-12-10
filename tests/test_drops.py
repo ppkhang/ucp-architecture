@@ -66,7 +66,7 @@ def test_nothing_can_be_bought_before_the_opening(ucp):
     link(ucp, a, auth)
     set_drop(ucp, public_at=at(3600))
     r = intent(ucp, auth, "k1", "create_checkout", {"platform_id": "mock", "items": [{"product_id": "p_lamp", "qty": 1}]})
-    assert code(r) in ("UCP_PRODUCT_UNAVAILABLE", "UCP_INSUFFICIENT_STOCK")
+    assert code(r) == "UCP_PRODUCT_UNAVAILABLE"
 
 
 def test_an_unlinked_agent_watches_and_hears_the_opening_once(ucp):
@@ -139,11 +139,22 @@ def test_the_shop_is_asked_once_per_product_however_many_watch(ucp):
     assert [events(ucp, a) for a in auths] == [[("DropOpened", "open")]] * 3
 
 
+def test_watches_due_at_different_times_share_one_schedule(ucp):
+    set_drop(ucp, public_at=at(300))  # inside the last 10 minutes: the 15 s pace
+    for _ in range(3):
+        assert watch(ucp, agent(ucp)[2]).status_code == 200
+    with connect() as conn:  # only one of the three is due, the others a few seconds apart
+        conn.execute("UPDATE catalog.drop_watches w SET next_check_at = now() + make_interval(secs => n.i * 5) "
+                     "FROM (SELECT id, row_number() OVER () - 1 AS i FROM catalog.drop_watches) n WHERE w.id = n.id")
+    assert drops.check_drops(app.state.platform_http) == 3  # all asked about together
+    assert len(rows("SELECT DISTINCT next_check_at FROM catalog.drop_watches")) == 1
+    assert drops.check_drops(app.state.platform_http) == 0  # nothing due again for 15 s
+
+
 def test_a_shop_that_does_not_answer_keeps_the_watch(ucp):
     _, _, auth = agent(ucp)
     set_drop(ucp, public_at=at(3600))
     watch(ucp, auth)
-    ucp.shop.post("/_admin/config", json={"supports_holds": True})
     import httpx
 
     def down(request):
