@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | Proposed (v1.1) |
+| **Status** | Accepted (v1.2, 10/12/2026) |
 | **Date** | 02/12/2026 |
 | **Author** | Phạm Phú Khang (23520706) |
 
@@ -107,7 +107,7 @@ Tự động mua khi mở, hàng đợi hoặc phòng chờ (`UCP_QUEUED`), vư�
 - **Tiêu cực:** thêm một bảng, một worker, hai intent (7 lên 9), bốn loại event, hai tool MCP. `/events` và SSE đổi quyền từ `view_order` sang `read_catalog` (có lọc theo loại event). Cần sửa `specs/openapi.yaml`, `specs/APISpecs.md` và `AGENTS.md` mục 8 khi được duyệt. Cần việc ở STATIX trước khi có dữ liệu thật.
 - **Rủi ro còn lại:** người dùng vẫn có thể thua người mua nhanh hơn bằng tay. UCP không giải quyết việc đó và không nên. Polling vẫn tạo tải lên sàn: chặn bằng nhịp tối thiểu 15 giây và giới hạn 20 theo dõi mỗi Agent.
 - **Cần Khang quyết định trước khi làm:**
-  1. Thêm giá trị `upcoming` vào `availability_type`, hay dùng `out_of_stock` kèm `drop.state`? Đề xuất: thêm `upcoming`, tránh báo sai.
+  1. ~~Thêm giá trị `upcoming` vào `availability_type`?~~ Đã quyết (10/12/2026): có.
   2. ~~Theo dõi có bắt buộc UserLink không?~~ Đã quyết (10/12/2026): không, chỉ cần `read_catalog`; `/events` lọc theo quyền (mục 2 và 4).
-  3. Nhịp kiểm tra (5 phút, 15 giây, 30 giây) và giới hạn 20 theo dõi: giá trị khởi điểm, cần đo lại.
+  3. ~~Nhịp kiểm tra và giới hạn theo dõi?~~ Đã quyết (10/12/2026): dùng 5 phút, 15 giây, 30 giây và 20 theo dõi mỗi Agent làm giá trị khởi điểm, để trong cấu hình, đo lại sau khi chạy thử.
 - **Liên quan:** ADR-006, ADR-007, ADR-009, ADR-010; README (STATIX, lỗi `in_stock`); quy tắc BR-26 (giới hạn checkout đang mở) không đổi.
