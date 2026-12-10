@@ -57,7 +57,7 @@ Như B, thêm intent `watch_drop` để UCP theo dõi giúp và báo cho Agent k
 - `POST /v1/intent` với `method: watch_drop`, `params: {platform_id, product_id}`. Bắt buộc `Idempotency-Key` (quy tắc cứng 4). `unwatch_drop` cùng tham số.
 - Chỉ nhận sản phẩm có `drop` với `state` là `upcoming` hoặc `open`. Sản phẩm không phải drop hoặc đã `sold_out` / `closed`: `UCP_BAD_REQUEST`.
 - Mỗi Agent tối đa **20** theo dõi cùng lúc, vượt thì `UCP_QUOTA_EXCEEDED`.
-- Cần UserLink đang hoạt động, giống `GET /events` (người nhận tin cũng cần quyền đọc event). Gỡ liên kết thì các theo dõi của Agent bị xóa.
+- **Không cần UserLink**, chỉ cần `read_catalog` (Khang quyết định 10/12/2026). Trạng thái đợt bán là thông tin công khai, theo dõi thuộc về Agent chứ không thuộc về người dùng, và việc mua vẫn cần liên kết và trang xác nhận như cũ. Agent có thể hứa báo tin trước khi người dùng có tài khoản trên sàn. Theo dõi còn đến khi `unwatch_drop` hoặc đợt bán kết thúc; gỡ liên kết không ảnh hưởng.
 - Bảng `catalog.drop_watches` (agent, nền tảng, sản phẩm, trạng thái đã biết, lần kiểm tra cuối). Mỗi Agent chỉ có một theo dõi cho một sản phẩm.
 
 ### 3. DropWatcher (worker)
@@ -70,7 +70,10 @@ Như B, thêm intent `watch_drop` để UCP theo dõi giúp và báo cho Agent k
 
 ### 4. Event
 
-Thêm vào log theo Agent, đi qua SSE và `/events?after=` như các event khác. Payload chỉ có id và trạng thái:
+Thêm vào log theo Agent, đi qua SSE và `/events?after=` như các event khác. Payload chỉ có id và trạng thái.
+
+`GET /events` và luồng SSE hiện cần `view_order` (tức là cần UserLink). Để Agent không có liên kết vẫn nhận được tin, hai đường này chỉ cần `read_catalog`: Agent không có `view_order` chỉ nhận event `Drop*`, Agent có `view_order` nhận mọi event như hiện nay. Nhờ vậy gỡ liên kết vẫn chặn Agent đọc event đơn hàng của người dùng.
+
 
 | Event | Khi nào |
 |---|---|
@@ -101,10 +104,10 @@ Tự động mua khi mở, hàng đợi hoặc phòng chờ (`UCP_QUEUED`), vư�
 ## Consequences
 
 - **Tích cực:** sửa lỗi `in_stock` cho đợt chưa mở. Agent biết đúng khi nào mua được mà không gọi lặp. Quy tắc cứng 1, 2 và 9 giữ nguyên, hợp đồng adapter và bảng mã lỗi không đổi.
-- **Tiêu cực:** thêm một bảng, một worker, hai intent (7 lên 9), bốn loại event, hai tool MCP. Cần sửa `specs/openapi.yaml`, `specs/APISpecs.md` và `AGENTS.md` mục 8 khi được duyệt. Cần việc ở STATIX trước khi có dữ liệu thật.
+- **Tiêu cực:** thêm một bảng, một worker, hai intent (7 lên 9), bốn loại event, hai tool MCP. `/events` và SSE đổi quyền từ `view_order` sang `read_catalog` (có lọc theo loại event). Cần sửa `specs/openapi.yaml`, `specs/APISpecs.md` và `AGENTS.md` mục 8 khi được duyệt. Cần việc ở STATIX trước khi có dữ liệu thật.
 - **Rủi ro còn lại:** người dùng vẫn có thể thua người mua nhanh hơn bằng tay. UCP không giải quyết việc đó và không nên. Polling vẫn tạo tải lên sàn: chặn bằng nhịp tối thiểu 15 giây và giới hạn 20 theo dõi mỗi Agent.
 - **Cần Khang quyết định trước khi làm:**
   1. Thêm giá trị `upcoming` vào `availability_type`, hay dùng `out_of_stock` kèm `drop.state`? Đề xuất: thêm `upcoming`, tránh báo sai.
-  2. Theo dõi có bắt buộc UserLink không? Đề xuất: có (như `/events`).
+  2. ~~Theo dõi có bắt buộc UserLink không?~~ Đã quyết (10/12/2026): không, chỉ cần `read_catalog`; `/events` lọc theo quyền (mục 2 và 4).
   3. Nhịp kiểm tra (5 phút, 15 giây, 30 giây) và giới hạn 20 theo dõi: giá trị khởi điểm, cần đo lại.
 - **Liên quan:** ADR-006, ADR-007, ADR-009, ADR-010; README (STATIX, lỗi `in_stock`); quy tắc BR-26 (giới hạn checkout đang mở) không đổi.
