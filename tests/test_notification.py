@@ -76,13 +76,10 @@ def test_cursor_limit_and_isolation_between_agents(ucp):
 
 
 @pytest.mark.parametrize("path", ["/v1/events?after=0", "/v1/events/stream"])
-def test_events_need_a_session_and_a_user_link(ucp, path):
+def test_events_need_a_session_but_no_user_link(ucp, path):
     assert ucp.get(path).status_code == 401
-    a, _, auth = agent(ucp)
-    assert ucp.get(path, headers=auth).json()["error"]["code"] == "UCP_NO_USER_LINK"
-    link_id, _ = link(ucp, a, auth)
-    assert ucp.delete(f"/v1/agents/{a}/links/{link_id}", headers=auth).status_code == 204
-    assert ucp.get(path, headers=auth).status_code == 403
+    _, _, auth = agent(ucp)
+    assert ucp.get(path, headers=auth).status_code == 200  # what it may read is in test_drops.py (ADR-011)
 
 
 def test_stream_resumes_from_last_event_id_and_new_stream_skips_history(ucp):
@@ -112,21 +109,41 @@ def test_stream_delivers_an_event_recorded_while_it_is_open(ucp, monkeypatch):
     assert [e["payload"]["n"] for e in stream(ucp, auth)] == [7]
 
 
-@pytest.mark.parametrize("change", ["UPDATE identity.agents SET status = 'suspended' WHERE id = %s",
-                                    "UPDATE identity.user_links SET status = 'revoked' WHERE agent_id = %s"])
-def test_open_stream_ends_when_the_agent_loses_access(ucp, monkeypatch, change):
+def test_open_stream_ends_when_the_agent_is_suspended(ucp, monkeypatch):
     a, auth = setup(ucp)
     calls = []
 
     def then_revoke(*args):
         calls.append(1)
         with connect() as conn:
-            conn.execute(change, (a,))
+            conn.execute("UPDATE identity.agents SET status = 'suspended' WHERE id = %s", (a,))
         return []
 
     monkeypatch.setattr(service, "events_after", then_revoke)
     monkeypatch.setattr(get_settings(), "sse_max_seconds", 5)
     assert stream(ucp, auth) == [] and len(calls) == 1
+
+
+def test_open_stream_stops_sending_order_events_after_unlink(ucp, monkeypatch):
+    a, auth = setup(ucp)
+    real, calls = service.events_after, []
+
+    def unlink_then_news(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            with connect() as conn:
+                conn.execute("UPDATE identity.user_links SET status = 'revoked' WHERE agent_id = %s", (a,))
+        if len(calls) == 2:
+            service.record(event(a, 1))
+            service.record({**event(a, 2), "type": "DropOpened"})
+        if len(calls) == 3:
+            with connect() as conn:
+                conn.execute("UPDATE identity.agents SET status = 'suspended' WHERE id = %s", (a,))
+        return real(*args)
+
+    monkeypatch.setattr(service, "events_after", unlink_then_news)
+    monkeypatch.setattr(get_settings(), "sse_max_seconds", 10)
+    assert [e["event_type"] for e in stream(ucp, auth)] == ["DropOpened"]
 
 
 def test_open_stream_ends_when_the_token_expires(ucp, monkeypatch):

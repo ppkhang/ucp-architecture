@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ucp.common.errors import ErrorCode, UCPError
 from ucp.common.links import trim_link
+from ucp.modules.catalog import drops
 from ucp.modules.identity.router import current_agent
 from ucp.modules.trade import agreed, cancel, idempotency, service
 
@@ -20,7 +21,9 @@ HANDLERS = {"create_checkout": lambda a, k, p, h: service.create_checkout(a, p, 
             "extend_checkout": lambda a, k, p, h: service.extend_checkout(a, p, h),
             "cancel_checkout": lambda a, k, p, h: service.cancel_checkout(a, p, h),
             "confirm_order": service.confirm_order,
-            "cancel_order": cancel.cancel_order}
+            "cancel_order": cancel.cancel_order,
+            "watch_drop": lambda a, k, p, h: drops.watch(a, p, h),  # ADR-011: read_catalog is enough
+            "unwatch_drop": lambda a, k, p, h: drops.unwatch(a, p, h)}
 
 
 LinkId = Annotated[uuid.UUID, BeforeValidator(trim_link)]  # an id that arrives in a link the user clicked

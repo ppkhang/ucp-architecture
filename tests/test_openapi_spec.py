@@ -15,6 +15,8 @@ INTENT_METHODS = {
     "extend_checkout",
     "confirm_order",
     "cancel_order",
+    "watch_drop",  # v1.2, ADR-011
+    "unwatch_drop",
 }
 
 
@@ -47,7 +49,7 @@ def test_intent_requires_idempotency_key():
     assert key["required"] is True
 
 
-def test_intent_methods_are_the_seven_v1_1_intents():
+def test_spec_lists_every_intent():
     mapping = SPEC["paths"]["/intent"]["post"]["requestBody"]["content"][
         "application/json"
     ]["schema"]["discriminator"]["mapping"]

@@ -289,6 +289,9 @@ paths:
         platform and drop any earlier confirmation. extend_checkout works once and never past the platform's hold.
         create_checkout returns UCP_QUOTA_EXCEEDED when the shop user has too many open checkouts across all
         agents, or several in a row expired (BR-26).
+        watch_drop and unwatch_drop (ADR-011) need only read_catalog, no UserLink. watch_drop takes a product whose
+        drop is upcoming, early_access or open (else UCP_BAD_REQUEST); watching it again returns the same watch.
+        Past 20 watches per agent it returns UCP_QUOTA_EXCEEDED.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -307,6 +310,8 @@ paths:
                 - { $ref: "#/components/schemas/ExtendCheckoutRequest" }
                 - { $ref: "#/components/schemas/ConfirmOrderRequest" }
                 - { $ref: "#/components/schemas/CancelOrderRequest" }
+                - { $ref: "#/components/schemas/WatchDropRequest" }
+                - { $ref: "#/components/schemas/UnwatchDropRequest" }
               discriminator:
                 propertyName: method
                 mapping:
@@ -317,6 +322,8 @@ paths:
                   extend_checkout: "#/components/schemas/ExtendCheckoutRequest"
                   confirm_order: "#/components/schemas/ConfirmOrderRequest"
                   cancel_order: "#/components/schemas/CancelOrderRequest"
+                  watch_drop: "#/components/schemas/WatchDropRequest"
+                  unwatch_drop: "#/components/schemas/UnwatchDropRequest"
       responses:
         "200":
           description: Result of the method
@@ -328,6 +335,8 @@ paths:
                   - { $ref: "#/components/schemas/CheckoutCancelled" }
                   - { $ref: "#/components/schemas/ConfirmOrderResult" }
                   - { $ref: "#/components/schemas/CancelOrderResult" }
+                  - { $ref: "#/components/schemas/WatchDropResult" }
+                  - { $ref: "#/components/schemas/UnwatchDropResult" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "402": { $ref: "#/components/responses/Error" }
@@ -451,9 +460,11 @@ paths:
       operationId: streamEvents
       summary: Server-sent events for the agent. Best effort, the log is the truth.
       description: |
-        Needs a UserLink. Each message has `id: <seq>` and one `data:` line; `retry:` sets the reconnect delay.
-        The server closes the stream after a time limit, and when the token expires, the agent is suspended
-        or the account is unlinked. Reconnect with a valid token and `Last-Event-ID` to resume.
+        Needs only a token. Without view_order (no UserLink) only the drop events are sent: DropOpened, DropSoldOut,
+        DropClosed, DropRescheduled (ADR-011). Each message has `id: <seq>` and one `data:` line; `retry:` sets the
+        reconnect delay. The server closes the stream after a time limit, and when the token expires or the agent is
+        suspended. Unlinking does not close it, but order events stop at once. Reconnect with a valid token and
+        `Last-Event-ID` to resume.
       parameters:
         - { name: Last-Event-ID, in: header, required: false, schema: { type: string, pattern: "^[0-9]{1,18}$" }, description: "Resume after this per-agent seq. Without it, only new events are sent." }
       responses:
@@ -471,6 +482,7 @@ paths:
       tags: [events]
       operationId: replayEvents
       summary: Replay events after a sequence number (fallback for SSE)
+      description: Without view_order (no UserLink) only the drop events are returned (ADR-011).
       parameters:
         - { name: after, in: query, required: true, schema: { type: integer, minimum: 0 }, description: Per-agent sequence number }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
@@ -588,7 +600,8 @@ components:
       enum: [VND]
     AvailabilityType:
       type: string
-      enum: [in_stock, partial, pre_order, out_of_stock]
+      enum: [in_stock, partial, pre_order, out_of_stock, upcoming]
+      description: upcoming means a drop that is not yet open to everyone (ADR-011).
     Timestamp:
       type: string
       format: date-time
@@ -676,6 +689,7 @@ components:
           properties:
             description: { type: string }
             category: { type: string }
+            drop: { $ref: "#/components/schemas/Drop" }
             seller: { type: object, properties: { seller_id: { type: string }, name: { type: string } } }
             variants:
               type: array
@@ -686,6 +700,18 @@ components:
                   variant_id: { type: string }
                   name: { type: string }
                   selling_price: { $ref: "#/components/schemas/Money" }
+    Drop:
+      type: object
+      description: A limited sale (ADR-011). Present only on products sold in one. The state is the platform's.
+      required: [state]
+      properties:
+        number: { type: [string, "null"] }
+        state: { type: string, enum: [upcoming, early_access, open, sold_out, closed] }
+        early_access_at: { type: [string, "null"], format: date-time }
+        opens_at: { type: [string, "null"], format: date-time }
+        closes_at: { type: [string, "null"], format: date-time }
+        requires: { type: array, items: { type: string }, description: "For display only, the platform decides." }
+        limit_per_user: { type: [integer, "null"], minimum: 1 }
     ShippingOption:
       type: object
       required: [method_id, name, fee]
@@ -809,6 +835,42 @@ components:
           properties:
             order_id: { type: string, format: uuid }
             reason: { type: string }
+
+    WatchDropRequest:
+      type: object
+      required: [method, params]
+      properties:
+        method: { const: watch_drop }
+        params: { $ref: "#/components/schemas/DropTarget" }
+    UnwatchDropRequest:
+      type: object
+      required: [method, params]
+      properties:
+        method: { const: unwatch_drop }
+        params: { $ref: "#/components/schemas/DropTarget" }
+    DropTarget:
+      type: object
+      required: [platform_id, product_id]
+      properties:
+        platform_id: { type: string }
+        product_id: { type: string, maxLength: 200 }
+    WatchDropResult:
+      type: object
+      required: [watch_id, platform_id, product_id, watching, drop]
+      properties:
+        watch_id: { type: string, format: uuid }
+        platform_id: { type: string }
+        product_id: { type: string }
+        watching: { const: true }
+        drop: { $ref: "#/components/schemas/Drop" }
+    UnwatchDropResult:
+      type: object
+      required: [platform_id, product_id, watching, removed]
+      properties:
+        platform_id: { type: string }
+        product_id: { type: string }
+        watching: { const: false }
+        removed: { type: boolean }
 
     CheckoutResult:
       type: object

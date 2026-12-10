@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     max_open_checkouts: int = 3
     checkout_cooldown_after: int = 3  # this many expiries in a row ...
     checkout_cooldown_seconds: int = 600  # ... block new checkouts this long
+    # ADR-011 drop watches: starting values, measure and adjust after a trial run
+    max_drop_watches: int = 20  # per agent
+    drop_poll_far_seconds: int = 300
+    drop_poll_near_seconds: int = 15  # the floor: UCP never asks a shop about one drop more often than this
+    drop_near_window_seconds: int = 600  # how long before the opening the near rate starts
+    drop_poll_open_seconds: int = 30
 
     @field_validator("jwt_secret", "token_key")
     @classmethod

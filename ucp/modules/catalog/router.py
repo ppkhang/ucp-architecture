@@ -44,4 +44,5 @@ def price(request: Request, product_id: str, platform_id: str) -> dict:
 def stock(request: Request, product_id: str, platform_id: str) -> dict:
     p = _adapter(request, platform_id).get_product(product_id)
     # display only: the platform decides stock at checkout
-    return {"available_qty": p["available_qty"], "availability_type": p["availability_type"], "max_per_user": None}
+    return {"available_qty": p["available_qty"], "availability_type": p["availability_type"],
+            "max_per_user": (p.get("drop") or {}).get("limit_per_user")}

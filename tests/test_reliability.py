@@ -203,4 +203,4 @@ def test_stuck_idempotency_row_is_retried_after_two_minutes(ucp):
 
 
 def test_run_once_reports_each_worker(ucp):
-    assert run_once(app.state.platform_http) == {"expired": 0, "synced": 0, "relayed": 0}
+    assert run_once(app.state.platform_http) == {"expired": 0, "synced": 0, "drops": 0, "relayed": 0}

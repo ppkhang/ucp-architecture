@@ -17,13 +17,8 @@ HTTP = httpx.Client()
 class StatixAdapter(MockPlatformAdapter):
     platform_id = "statix"
     timeout = TIMEOUT
-    # what STATIX says that the mock shop doesn't: the buyer's own limits and the drop's state
-    errors = {
-        **ERRORS,
-        "CAP_REACHED": ErrorCode.MAX_PER_USER,
-        "NOT_OPEN": ErrorCode.PRODUCT_UNAVAILABLE,
-        "NOT_ELIGIBLE": ErrorCode.FORBIDDEN,  # STATIX's message says what to do on its website
-    }
+    # what STATIX says that the mock shop doesn't: the buyer's own limit
+    errors = {**ERRORS, "CAP_REACHED": ErrorCode.MAX_PER_USER}
 
     def __init__(self, http: httpx.Client, base_url: str):
         super().__init__(http, base_url.rstrip("/") + "/api/shop")

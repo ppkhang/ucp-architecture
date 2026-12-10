@@ -28,7 +28,7 @@ from ucp import outbox  # noqa: E402
 from ucp.common.config import get_settings  # noqa: E402
 
 INTENTS = {"create_checkout", "select_shipping_method", "apply_promotion", "extend_checkout", "cancel_checkout",
-           "confirm_order", "cancel_order"}
+           "confirm_order", "cancel_order", "watch_drop", "unwatch_drop"}
 READS = {"account_status", "link_account", "search_products", "get_product", "shipping_options", "get_order",
          "get_events"}
 PASSWORD = "correct horse battery"
@@ -79,6 +79,13 @@ def test_one_tool_per_intent_plus_the_reads(claude):
             return (await c.list_tools()).tools
 
     assert {t.name for t in asyncio.run(run())} == INTENTS | READS
+
+
+def test_watching_a_drop_through_the_tools(ucp, claude):
+    ucp.shop.post("/_admin/products/p_lamp/drop", json={"public_at": "2099-01-01T00:00:00Z"})
+    assert claude.ok("get_product", product_id="p_lamp")["availability_type"] == "upcoming"
+    assert claude.ok("watch_drop", product_id="p_lamp")["watching"]
+    assert claude.ok("unwatch_drop", product_id="p_lamp")["removed"]
 
 
 def test_a_whole_purchase_and_cancel_through_the_tools(ucp, claude):

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlencode
 from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from mock_platform.store import MODES, SESSION_SECONDS, Config, Platform, PlatformError
 
@@ -46,6 +46,14 @@ class OrderIn(BaseModel):
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class DropIn(BaseModel):
+    number: str = "001"
+    early_access_at: AwareDatetime | None = None
+    public_at: AwareDatetime | None = None
+    close_at: AwareDatetime | None = None
+    limit_per_user: int | None = Field(None, ge=1)
 
 
 class ConfigIn(BaseModel):
@@ -419,6 +427,17 @@ def create_app(config: Config | None = None) -> FastAPI:
         if stock is not None:
             v.stock = stock
         return {"id": v.id, "price": v.price, "stock": v.stock, "reserved": v.reserved}
+
+    @app.post("/_admin/products/{product_id}/drop")
+    async def set_drop(product_id: str, body: DropIn):
+        """Put a product on a limited sale, or take it off with all times empty. Times are on the shop's clock."""
+        if product_id not in platform.products:
+            raise PlatformError(404, "NOT_FOUND", "product not found")
+        if body.early_access_at is None and body.public_at is None:
+            platform.drops.pop(product_id, None)
+        else:
+            platform.drops[product_id] = body.model_dump()
+        return platform.get_product(product_id)
 
     @app.post("/_admin/orders/{order_id}/status")
     async def set_status(order_id: str, status: str):
