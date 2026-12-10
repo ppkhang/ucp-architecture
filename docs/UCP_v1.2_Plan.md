@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Trạng thái** | Đề xuất, chờ Khang duyệt. Chưa có code nào của v1.2 |
-| **Ngày** | 02/12/2026 |
+| **Trạng thái** | Đã duyệt (10/12/2026). Phần B xong (PR #14 đến #22, 02 và 03/12). Phần A và C chưa làm |
+| **Ngày** | 02/12/2026, cập nhật 10/12/2026 |
 | **Tác giả** | Phạm Phú Khang (23520706) |
 
 v1.1 xong bước 1 đến 10 (bước 11, deploy, chưa làm). v1.2 là bản kế tiếp, nhắm vào một mốc cụ thể: **STATIX Drop 001 mở lúc 20:00 ngày 20/12/2026 (GMT+7)**, theo trang landing của STATIX. Từ 02/12 còn 18 ngày.
@@ -55,9 +55,11 @@ Lấy từ code trong repo STATIX ngày 02/12 (đọc `src/app/api`, `drop-statu
 
 Điều này nghĩa là phần B cần **làm việc ở cả hai repo**, và phần lớn việc nặng nằm ở STATIX.
 
+**Cập nhật 10/12/2026:** các việc ở bảng trên đã làm xong ở cả hai repo ngày 02 và 03/12 (liên kết tài khoản, báo giá và giữ hàng, đơn hàng, hủy, webhook), đã chạy thử thật với STATIX. Còn kiểm tra `drop_number` trong `/api/shop` khi làm phần A.
+
 ## 4. Thứ tự làm
 
-Mốc ngày là ước đoán ban đầu, cần chỉnh khi bắt đầu.
+Mốc ngày ban đầu ở bảng dưới. Cập nhật 10/12/2026: giai đoạn 0 và 2 xong; còn lại theo lịch mới ở cuối mục này.
 
 | Giai đoạn | Việc | Ở repo | Ngày (dự kiến) |
 |---|---|---|---|
@@ -69,6 +71,16 @@ Mốc ngày là ước đoán ban đầu, cần chỉnh khi bắt đầu.
 | 5 | Diễn tập, sửa lỗi, đóng băng. Deploy nếu muốn demo công khai | cả hai | 18 đến 19/12 |
 
 Giai đoạn 2 là rủi ro lớn nhất về lịch. Nếu trễ, phần mua qua UCP có thể rớt khỏi Drop 001 trong khi phần A (báo trạng thái, theo dõi) vẫn chạy được.
+
+**Lịch mới (10/12/2026):**
+
+| Giai đoạn | Việc | Trạng thái | Ngày (dự kiến) |
+|---|---|---|---|
+| 0 | Duyệt ADR-011 và kế hoạch | Xong (PR #16) | 10/12 |
+| 2 | Mua qua STATIX | Xong (PR #14 đến #22) | 02 đến 03/12 |
+| 1 và 3 | Phần A: trạng thái đợt bán, `watch_drop`, DropWatcher, event, tool MCP | Chưa làm | 10 đến 14/12 |
+| 4 | Gia cố (phần C), chạy thử với một đợt giả | Chưa làm | 14 đến 18/12 |
+| 5 | Diễn tập, sửa lỗi, đóng băng | Chưa làm | 18 đến 19/12 |
 
 ## 5. Việc theo từng phần
 
@@ -83,18 +95,18 @@ Giai đoạn 2 là rủi ro lớn nhất về lịch. Nếu trễ, phần mua qu
 - Người dùng cần có tài khoản STATIX đã xác minh email và điện thoại. UCP không tạo hộ và Agent không được lời mời mở sớm.
 
 ### C. Gia cố (UCP)
-- Circuit breaker và timeout riêng cho từng adapter (ADR-009).
+- Circuit breaker và timeout riêng cho từng adapter (ADR-009). Đã xong cùng phần B (PR #20).
 - Redis cho rate limit và quota của Agent, có bộ giới hạn cục bộ khi Redis sập (đã có trong bảng kiểm thử của AGENTS.md).
 - `search_products` nhiều sàn: trả `partial: true` khi một sàn không trả lời.
 - Gỡ nốt các điểm đã ghi trong PROGRESS.md: relay không có dead-letter, token bị sàn từ chối nhưng UCP tưởng còn hạn, đơn bị sàn từ chối khi đối soát biến mất không để lại dấu vết.
 
 ## 6. Quyết định cần Khang
 
-1. **Ba câu của ADR-011:** thêm giá trị `upcoming` vào `availability_type`; theo dõi có cần UserLink không; nhịp kiểm tra 5 phút / 15 giây / 30 giây và giới hạn 20 theo dõi.
-2. **Mở sớm:** UCP chỉ hiển thị `early_access` và `requires`, hay còn phải xử lý lời mời? Đề xuất: chỉ hiển thị. Lời mời gắn với tài khoản STATIX, không phải việc của UCP.
-3. **Ai làm phần STATIX của B**, và có đủ thời gian trước 20/12 không. Nếu không, v1.2 giao A và C, còn B chuyển sang v1.3.
-4. **Thanh toán:** demo dùng thanh toán giả của STATIX (UCP chỉ theo dõi trạng thái). Có đồng ý không?
-5. **Deploy:** có cần công khai trước Drop 001 để demo không?
+1. **Ba câu của ADR-011:** đã quyết 10/12/2026: thêm `upcoming`; theo dõi không cần UserLink (chỉ cần `read_catalog`, `/events` lọc theo quyền); nhịp 5 phút / 15 giây / 30 giây và 20 theo dõi là giá trị khởi điểm.
+2. **Mở sớm:** UCP chỉ hiển thị `early_access` và `requires`, hay còn phải xử lý lời mời? Đề xuất: chỉ hiển thị. Lời mời gắn với tài khoản STATIX, không phải việc của UCP. Chưa quyết.
+3. **Phần STATIX của B:** xong (02 và 03/12).
+4. **Thanh toán:** dùng thanh toán giả của STATIX (UCP chỉ theo dõi trạng thái), đã làm như vậy ở phần B.
+5. **Deploy:** có cần công khai trước Drop 001 để demo không? Chưa quyết, để sau.
 
 ## 7. Rủi ro
 
@@ -116,4 +128,4 @@ Giai đoạn 2 là rủi ro lớn nhất về lịch. Nếu trễ, phần mua qu
 
 ## 9. Việc kế tiếp
 
-Duyệt kế hoạch này và ADR-011, rồi bắt đầu giai đoạn 1. Mỗi giai đoạn một nhánh riêng và một PR, theo quy trình của repo.
+Kế hoạch và ADR-011 đã duyệt (10/12/2026). Bắt đầu phần A trên nhánh `v1.2-drops`. Mỗi giai đoạn một nhánh riêng và một PR, theo quy trình của repo.
