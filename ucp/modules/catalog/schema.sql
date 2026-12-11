@@ -29,3 +29,7 @@ CREATE TABLE IF NOT EXISTS catalog.outbox (
     attempts     int NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS outbox_pending ON catalog.outbox (seq) WHERE delivered_at IS NULL;
+-- dead-letter (ADR-010): an event that keeps failing is set aside after many attempts over some minutes, so it
+-- cannot block the events behind it. dead_at is set by the relay; ucp.tools.outbox lists and retries them.
+ALTER TABLE catalog.outbox ADD COLUMN IF NOT EXISTS first_failed_at timestamptz;
+ALTER TABLE catalog.outbox ADD COLUMN IF NOT EXISTS dead_at timestamptz;

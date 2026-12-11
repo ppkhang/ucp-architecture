@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS trade.outbox (
     attempts     int NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS outbox_pending ON trade.outbox (seq) WHERE delivered_at IS NULL;
+-- dead-letter (ADR-010): an event that keeps failing is set aside after many attempts over some minutes, so it
+-- cannot block the events behind it. dead_at is set by the relay; ucp.tools.outbox lists and retries them.
+ALTER TABLE trade.outbox ADD COLUMN IF NOT EXISTS first_failed_at timestamptz;
+ALTER TABLE trade.outbox ADD COLUMN IF NOT EXISTS dead_at timestamptz;
 
 -- CREATE TABLE IF NOT EXISTS never adds columns to a table from an older step, so changes go here.
 ALTER TABLE trade.checkouts ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'open';
