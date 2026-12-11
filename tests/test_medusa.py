@@ -110,6 +110,7 @@ def test_quote_refusals(shop, kwargs, qty, code):
 
 
 LINES = [{"variant_id": "var_s", "name": "S", "unit_price": 250000, "quantity": 2, "amount": 500000}]
+refuse: list = []  # (status, code) the fake shop answers to a cancel, when set
 orders: dict[str, dict] = {}  # idempotency key -> (checkout id, order) of the fake /ucp shop
 
 
@@ -145,6 +146,14 @@ def ucp_shop(request: httpx.Request) -> httpx.Response:
             "payment_url": "http://shop.test/ucp/pay/order_1", "order_url": "http://shop.test/ucp/pay/order_1"})
         return httpx.Response(201, json=orders[key][1])
     found = [o for _, o in orders.values()]
+    if path.endswith("/cancel"):
+        if refuse:
+            return _err(*refuse)
+        o = next((o for o in found if o["id"] == path.split("/")[3]), None)
+        if o is None:
+            return _err(404, "NOT_FOUND")
+        o["status"], o["refund_ref"] = "canceled", ("ref_1" if o["paid"] else None)
+        return httpx.Response(200, json={"order": o, "refund_ref": o["refund_ref"]})
     if path == "/ucp/orders":
         found = [o for o in found if o["idempotency_key"] == request.url.params["idempotency_key"]]
     elif path.startswith("/ucp/orders/"):
@@ -158,6 +167,7 @@ def ucp_shop(request: httpx.Request) -> httpx.Response:
 def buyer():
     seen.clear()
     orders.clear()
+    refuse.clear()
     return MedusaAdapter(httpx.Client(transport=httpx.MockTransport(ucp_shop)), "http://medusa.test", "pk_test")
 
 
@@ -168,12 +178,45 @@ def _stored(key="k1", **changes):
 ITEMS = [{"variant_id": "var_s", "qty": 2}]
 
 
-def test_capabilities_say_buying_but_no_holds_and_cancel_is_refused(shop):
+def test_capabilities_say_buying_but_no_holds(shop):
     assert shop.capabilities()["buying"] is True and shop.capabilities()["holds"] is False
+
+
+def test_cancel_unpaid_sends_flag_and_key(buyer):
+    buyer.place_order("tok", "cart_1", "k1")
+    seen.clear()
+    r = buyer.cancel_order("tok", "order_1", "c1", only_if_unpaid=True)
+    assert (r["order"]["status"], r["refund_ref"]) == ("cancelled", None)
+    req = seen[0]
+    assert req.url.params["only_if_unpaid"] == "true" and req.headers["idempotency-key"] == "c1"
+    buyer.cancel_order("tok", "order_1", "c2")
+    assert "only_if_unpaid" not in seen[1].url.params
+
+
+def test_cancel_paid_keeps_payment_succeeded_and_returns_refund_ref(buyer):
+    buyer.place_order("tok", "cart_1", "k1")
+    _stored(paid=True, payment_url=None)
+    r = buyer.cancel_order("tok", "order_1", "c1")
+    assert (r["order"]["status"], r["order"]["payment_status"], r["refund_ref"]) == ("cancelled", "succeeded", "ref_1")
+
+
+@pytest.mark.parametrize("status, code, expected", [
+    (409, "ORDER_PAID", ErrorCode.CONFIRMATION_REQUIRED),
+    (409, "CANNOT_CANCEL", ErrorCode.CANNOT_CANCEL),
+    (422, "IDEMPOTENCY_CONFLICT", ErrorCode.IDEMPOTENCY_CONFLICT),
+    (404, "NOT_FOUND", ErrorCode.NOT_FOUND),
+])
+def test_cancel_refusals(buyer, status, code, expected):
+    refuse[:] = [status, code]
     with pytest.raises(UCPError) as e:
-        shop.cancel_order("t", "o", "k")
-    assert e.value.code == ErrorCode.BAD_REQUEST and "not available yet" in str(e.value)
-    assert not seen  # nothing reached Medusa
+        buyer.cancel_order("tok", "order_1", "c1")
+    assert e.value.code == expected
+
+
+def test_cancel_bad_id_never_reaches_the_shop(buyer):
+    with pytest.raises(UCPError) as e:
+        buyer.cancel_order("tok", "../x", "c1")
+    assert e.value.code == ErrorCode.NOT_FOUND and not seen
 
 
 def test_create_checkout_has_no_hold_and_echoes_region_and_promo(buyer):
