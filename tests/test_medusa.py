@@ -109,14 +109,133 @@ def test_quote_refusals(shop, kwargs, qty, code):
     assert e.value.code == code
 
 
-def test_buying_is_refused_for_now_and_capabilities_say_so(shop):
-    assert shop.capabilities()["buying"] is False and shop.capabilities()["holds"] is False
-    for call in (lambda: shop.create_checkout("t", [], "HCM"), lambda: shop.place_order("t", "c", "k"),
-                 lambda: shop.cancel_order("t", "o", "k"), lambda: shop.get_order_by_key("t", "k")):
-        with pytest.raises(UCPError) as e:
-            call()
-        assert e.value.code == ErrorCode.BAD_REQUEST and "not available yet" in str(e.value)
-    assert not [r for r in seen if r.method != "GET" or "/store/" not in r.url.path]  # none of them reached Medusa
+LINES = [{"variant_id": "var_s", "name": "S", "unit_price": 250000, "quantity": 2, "amount": 500000}]
+orders: dict[str, dict] = {}  # idempotency key -> (checkout id, order) of the fake /ucp shop
+
+
+def _err(status, code, message="x"):
+    return httpx.Response(status, json={"error": {"code": code, "message": message}})
+
+
+def ucp_shop(request: httpx.Request) -> httpx.Response:
+    seen.append(request)
+    path, method = request.url.path, request.method
+    token = request.headers.get("authorization")
+    if token == "Bearer bad":
+        return httpx.Response(401, json={"error": {"code": "UNAUTHORIZED"}})
+    if token == "Bearer noaddr" and path == "/ucp/checkouts":
+        return _err(403, "NOT_ELIGIBLE", "add a delivery address to your shop account first")
+    assert token in ("Bearer tok", "Bearer noaddr")
+    if path == "/ucp/checkouts":
+        if any(i["quantity"] > 10 for i in json.loads(request.content)["items"]):
+            return _err(409, "OUT_OF_STOCK", "Some variant does not have the required inventory")
+        return httpx.Response(201, json={
+            "id": "cart_1", "status": "open", "lines": LINES, "subtotal": 500000, "shipping_fee": 30000, "discount": 0,
+            "total": 530000, "shipping_method_id": "so_std", "hold": {"held": False, "expires_at": None}})
+    if path == "/ucp/orders" and method == "POST":
+        key, checkout = request.headers["idempotency-key"], json.loads(request.content)["checkout_id"]
+        if key in orders:
+            if orders[key][0] != checkout:
+                return _err(422, "IDEMPOTENCY_CONFLICT")
+            return httpx.Response(200, json=orders[key][1])
+        orders[key] = (checkout, {
+            "id": "order_1", "status": "pending", "paid": False, "payment_failed": False, "lines": LINES,
+            "subtotal": 500000, "shipping_fee": 30000, "discount": 0, "total": 530000,
+            "created_at": "2026-12-11T00:00:00Z", "idempotency_key": key, "refund_ref": None,
+            "payment_url": "http://shop.test/ucp/pay/order_1", "order_url": "http://shop.test/ucp/pay/order_1"})
+        return httpx.Response(201, json=orders[key][1])
+    found = [o for _, o in orders.values()]
+    if path == "/ucp/orders":
+        found = [o for o in found if o["idempotency_key"] == request.url.params["idempotency_key"]]
+    elif path.startswith("/ucp/orders/"):
+        found = [o for o in found if o["id"] == path.rsplit("/", 1)[1]]
+    if found:
+        return httpx.Response(200, json=found[0])
+    return _err(404, "NOT_FOUND", "no order for this key")
+
+
+@pytest.fixture
+def buyer():
+    seen.clear()
+    orders.clear()
+    return MedusaAdapter(httpx.Client(transport=httpx.MockTransport(ucp_shop)), "http://medusa.test", "pk_test")
+
+
+def _stored(key="k1", **changes):
+    orders[key][1].update(changes)
+
+
+ITEMS = [{"variant_id": "var_s", "qty": 2}]
+
+
+def test_capabilities_say_buying_but_no_holds_and_cancel_is_refused(shop):
+    assert shop.capabilities()["buying"] is True and shop.capabilities()["holds"] is False
+    with pytest.raises(UCPError) as e:
+        shop.cancel_order("t", "o", "k")
+    assert e.value.code == ErrorCode.BAD_REQUEST and "not available yet" in str(e.value)
+    assert not seen  # nothing reached Medusa
+
+
+def test_create_checkout_has_no_hold_and_echoes_region_and_promo(buyer):
+    c = buyer.create_checkout("tok", ITEMS, "HCM", promo_code="SALE")
+    assert (c["id"], c["total"], c["region"], c["promo_code"], c["hold"]["held"]) == ("cart_1", 530000, "HCM", "SALE", False)
+
+
+def test_create_checkout_refusals(buyer):
+    with pytest.raises(UCPError) as e:
+        buyer.create_checkout("tok", [{"variant_id": "var_s", "qty": 11}], "HCM")
+    assert e.value.code == ErrorCode.INSUFFICIENT_STOCK
+    with pytest.raises(UCPError) as e:
+        buyer.create_checkout("noaddr", ITEMS, "HCM")
+    assert e.value.code == ErrorCode.FORBIDDEN
+
+
+def test_place_order_is_pending_payment(buyer):
+    o = buyer.place_order("tok", "cart_1", "k1")
+    assert (o["status"], o["payment_status"], o["payment_url"]) == ("pending_payment", "pending", "http://shop.test/ucp/pay/order_1")
+
+
+def test_same_key_replays_and_other_checkout_conflicts(buyer):
+    first = buyer.place_order("tok", "cart_1", "k1")
+    assert buyer.place_order("tok", "cart_1", "k1")["id"] == first["id"] and len(orders) == 1
+    with pytest.raises(UCPError) as e:
+        buyer.place_order("tok", "cart_2", "k1")
+    assert e.value.code == ErrorCode.IDEMPOTENCY_CONFLICT
+
+
+def test_get_order_by_key(buyer):
+    buyer.place_order("tok", "cart_1", "k1")
+    assert buyer.get_order_by_key("tok", "k1")["id"] == "order_1"
+    assert buyer.get_order_by_key("tok", "nope") is None
+
+
+def test_get_order_maps_medusa_states(buyer):
+    buyer.place_order("tok", "cart_1", "k1")
+    _stored(payment_failed=True)
+    o = buyer.get_order("tok", "order_1")
+    assert (o["status"], o["payment_status"]) == ("pending_payment", "failed")
+    _stored(payment_failed=False, paid=True, payment_url=None)
+    o = buyer.get_order("tok", "order_1")
+    assert (o["status"], o["payment_status"], o["payment_url"]) == ("placed", "succeeded", None)
+    _stored(paid=False, status="canceled")
+    assert buyer.get_order("tok", "order_1")["status"] == "cancelled"
+
+
+def test_get_order_refusals(buyer):
+    with pytest.raises(UCPError) as e:
+        buyer.get_order("bad", "order_1")
+    assert e.value.code == ErrorCode.LINK_EXPIRED
+    seen.clear()
+    with pytest.raises(UCPError) as e:
+        buyer.get_order("tok", "../x")
+    assert e.value.code == ErrorCode.NOT_FOUND and not seen
+
+
+def test_holds_are_not_a_thing_at_medusa(buyer):
+    assert buyer.release_hold("tok", "cart_1") is None and not seen
+    with pytest.raises(UCPError) as e:
+        buyer.renew_hold("tok", "cart_1")
+    assert e.value.code == ErrorCode.BAD_REQUEST
 
 
 def test_medusa_is_off_without_a_publishable_key(monkeypatch):
