@@ -112,3 +112,16 @@ CREATE TABLE IF NOT EXISTS trade.cancel_requests (
 -- A confirmation login belongs to a checkout or to a cancel request.
 ALTER TABLE trade.confirm_states ALTER COLUMN checkout_id DROP NOT NULL;
 ALTER TABLE trade.confirm_states ADD COLUMN IF NOT EXISTS cancel_id uuid REFERENCES trade.cancel_requests(id) ON DELETE CASCADE;
+
+-- What the platform refused while UCP placed or reconciled an order. The order row itself is deleted then (the checkout
+-- keeps failure_code and a CheckoutCancelled goes out), so this is the trace of the attempt: key, code, the shop's words.
+CREATE TABLE IF NOT EXISTS trade.order_refusals (
+    order_id        uuid PRIMARY KEY,
+    checkout_id     uuid NOT NULL,
+    agent_id        uuid NOT NULL,
+    platform_id     text NOT NULL,
+    idempotency_key text NOT NULL,
+    code            text NOT NULL,
+    message         text,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);

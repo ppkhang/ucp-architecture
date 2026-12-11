@@ -35,7 +35,7 @@ def ucp():
     with TestClient(app) as c:  # runs lifespan: applies schemas
         with connect() as conn:
             conn.execute("TRUNCATE catalog.drop_watches, catalog.outbox, notification.events, trade.outbox,trade.platform_events, trade.idempotency, trade.orders, trade.confirm_states, trade.cancel_requests, "
-                         "trade.checkouts, identity.platform_tokens, identity.user_links, identity.agents, identity.honeytoken_hits, identity.honeytokens")
+                         "trade.order_refusals, trade.checkouts, identity.platform_tokens, identity.user_links, identity.agents, identity.honeytoken_hits, identity.honeytokens")
         c.shop = shop
         c.deliveries = []  # webhooks the shop sent, kept so tests can replay or tamper with them
 
