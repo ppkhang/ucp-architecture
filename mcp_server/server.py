@@ -46,7 +46,9 @@ NEVER ask the user to tell you when they have confirmed or paid. Show the link, 
    Use a new key (leave it out) for a new request."""
 
 # shortcut: a held tool call is the only way to hear back inside one reply. Kept under the ~100 s a tunnel allows.
-WAIT_SECONDS, POLL_SECONDS = 50, 2
+# A wait asks UCP again every POLL_SECONDS. Each ask counts against the agent's 60 calls a minute and, for the intent loop
+# of confirm_order and cancel_order, its 1000 intents a day: 5 s keeps one wait at 10 asks, not 25.
+WAIT_SECONDS, POLL_SECONDS = 50, 5
 
 READ = ToolAnnotations(readOnlyHint=True)
 
