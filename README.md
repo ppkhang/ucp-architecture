@@ -1,18 +1,24 @@
+<div align="center">
+
 # UCP — Universal Commerce Protocol
 
-> Xây dựng kiến trúc hệ thống cho Universal Commerce Protocol (UCP) theo hướng mở và khả mở
+**Một cổng chung để AI Agent mua sắm trên nhiều sàn, và người dùng luôn là người bấm đồng ý.**
 
+*Xây dựng kiến trúc hệ thống cho Universal Commerce Protocol (UCP) theo hướng mở và khả mở*
+
+[![CI](https://github.com/ppkhang/ucp-architecture/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ppkhang/ucp-architecture/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-1f2937?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-1f2937?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-1f2937?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-1f2937?logo=redis&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-server-1f2937)
 
-[UCP là gì?](#ucp-là-gì) · [Hiện thực v1.1](#hiện-thực-v11-đang-xây) · [Luồng hoạt động](#luồng-hoạt-động) · [Sàn thử nghiệm STATIX](#sàn-thử-nghiệm-statix) · [ADR](docs/adr/) · [API spec](specs/openapi.yaml)
+[UCP là gì?](#ucp-là-gì) · [Hiện thực](#hiện-thực-v11-đang-xây) · [Chạy thử](#chạy-thử) · [Luồng hoạt động](#luồng-hoạt-động) · [STATIX](#sàn-thử-nghiệm-statix) · [Medusa](#sàn-thử-nghiệm-medusa) · [ADR](docs/adr/) · [API spec](specs/openapi.yaml)
 
-**Đồ Án 2** — HK2 2025-2026 — Khoa Công nghệ Phần mềm, UIT - VNU
+**Đồ Án 2** · HK2 2025-2026 · Khoa Công nghệ Phần mềm, UIT - VNU<br>
+**Sinh viên:** Phạm Phú Khang (23520706) · **GVHD:** ThS. Nguyễn Công Hoan
 
-- **Sinh viên:** Phạm Phú Khang — 23520706
-- **GVHD:** ThS. Nguyễn Công Hoan
+</div>
 
 ---
 
@@ -20,10 +26,9 @@
 
 UCP là giao thức chuẩn mở cho phép AI Agent tương tác với các sàn thương mại điện tử (Shopify, Tiki, Shopee...) để thực hiện nghiệp vụ mua sắm thay người dùng. UCP giải quyết vấn đề: mỗi sàn có API riêng, AI Agent phải tích hợp riêng từng sàn — tốn thời gian và không scale.
 
-**Core principles:**
-- Protocol, không phải app — UCP là specification + reference implementation
-- Human-in-the-loop — Agent không tự đặt hàng, User phải xác nhận
-- Mở và khả mở — thêm sàn/service mới mà không sửa code cũ
+| Protocol, không phải app | Human-in-the-loop | Mở và khả mở |
+|:---:|:---:|:---:|
+| UCP là specification + reference implementation | Agent không tự đặt hàng, User phải xác nhận | Thêm sàn/service mới mà không sửa code cũ |
 
 ## Kiến trúc
 
@@ -34,12 +39,14 @@ AI Agent → UCP Gateway → Identity Service
                        → Notification Service
 ```
 
-- **6 services**: Gateway, Identity, Catalog, Trade, Payment, Notification
-- **36 components** across all services
-- **18 API endpoints** (16 đường dẫn HTTP): Hybrid REST + JSON-RPC, 18 error codes
-- **5 databases**: DB per service (data isolation), 17 tables
-- **13 containers** khi chạy Docker Compose: 6 service, 5 PostgreSQL, Redis, RabbitMQ
-- **41 domain events**, **25 business rules**, **13 rủi ro**, **9 use cases**
+| Thiết kế v1.0 | |
+|---|---|
+| **6 services** | Gateway, Identity, Catalog, Trade, Payment, Notification |
+| **36 components** | trên tất cả service |
+| **18 API endpoints** | 16 đường dẫn HTTP, Hybrid REST + JSON-RPC, 18 error codes |
+| **5 databases** | DB per service (data isolation), 17 tables |
+| **13 containers** | Docker Compose: 6 service, 5 PostgreSQL, Redis, RabbitMQ |
+| **Phân tích** | 41 domain events, 25 business rules, 13 rủi ro, 9 use cases |
 
 ## v1.1 (đề xuất, 11/2026)
 
@@ -54,6 +61,7 @@ v1.1 là thiết kế sau bảo vệ, không thuộc báo cáo đã nộp. Đang
 
 ## Hiện thực v1.1 (đang xây)
 
+> [!WARNING]
 > **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 (deploy) hoãn, chưa có ngày; chưa có demo công khai trước Drop 001 (20/12/2026). Có 3 sàn: sàn giả (`mock_platform/`), [STATIX](#sàn-thử-nghiệm-statix) và [Medusa](#sàn-thử-nghiệm-medusa). Với STATIX và Medusa, xem hàng, liên kết tài khoản, đặt, trả (giả), hủy và webhook đều chạy thử được trên máy. Nối với Claude: xem phần MCP server bên dưới.
 
 Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bước). Python 3.12, FastAPI, modular monolith.
@@ -81,7 +89,7 @@ Sau bước 10 đã thêm (xem [`CHANGELOG.md`](CHANGELOG.md)):
 - **Giới hạn tốc độ và quota (v1.2 phần C):** mỗi Agent tối đa 60 lời gọi mỗi phút (`RATE_LIMIT_PER_MINUTE`, 429 `UCP_RATE_LIMITED`) và 1000 `POST /v1/intent` mỗi ngày UTC (`DAILY_INTENT_QUOTA`, 429 `UCP_QUOTA_EXCEEDED`), đếm trong Redis, kèm header `Retry-After`. **Cần Redis** (`REDIS_URL`) để chạy UCP và test. Redis ngừng thì lời gọi đọc dùng bộ đếm trong tiến trình, còn `POST /v1/intent` bị từ chối 503.
 - **Độ tin cậy bổ sung:** outbox có dead-letter (`python -m ucp.tools.outbox dead` và `retry`), token sàn bị từ chối 401 thì làm mới một lần rồi gọi lại, đơn bị sàn từ chối khi đối soát để lại dấu vết ở `trade.order_refusals`. Chi tiết ở mục [Luồng hoạt động](#luồng-hoạt-động).
 
-Chạy thử:
+### Chạy thử
 
 ```bash
 cp .env.example deploy/.env   # rồi đặt POSTGRES_PASSWORD, MOCK_WEBHOOK_SECRET, JWT_SECRET, TOKEN_KEY
@@ -174,6 +182,9 @@ Mô tả những gì code đang làm (không phải thiết kế v1.0). Chỗ n�
 
 ### 1. Các lớp và module
 
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
+
 Một tiến trình FastAPI (modular monolith). Mỗi context có schema Postgres riêng, không join chéo schema. Module nói chuyện qua hàm service hoặc event.
 
 ```mermaid
@@ -213,7 +224,12 @@ flowchart LR
 - Worker chạy trong tiến trình api khi `WORKERS_INTERVAL_SECONDS` lớn hơn 0. Thứ tự mỗi vòng: expiry, order sync, drop watcher, outbox relay. Một worker lỗi không chặn worker khác.
 - Mỗi sàn có timeout 3 giây, connection pool và circuit breaker riêng: 5 lỗi liên tiếp thì từ chối nhanh 15 giây, sau đó cho một request thử. Chỉ lỗi kết nối, timeout và 5xx được tính. Trạng thái breaker nằm trong từng tiến trình (code).
 
+</details>
+
 ### 2. Xác thực và gateway
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 API key đổi lấy JWT sống 5 phút. Mỗi lời gọi kiểm tra lại agent trong Postgres và đếm giới hạn trong Redis.
 
@@ -255,7 +271,12 @@ flowchart TD
 - Header `Retry-After` lấy từ `details.retry_after` của lỗi: tới hết phút, tới hết ngày UTC, hoặc 5 giây khi Redis ngừng.
 - Khóa mồi (ADR-012): chỉ tra sau khi khóa thật không khớp. Câu trả lời giống hệt khóa sai; ghi nhận (bảng `identity.honeytoken_hits`, tối đa một dòng log mỗi 10 phút cho mỗi mồi và nguồn) chạy sau khi đã trả lời. Nguồn là địa chỉ kết nối, không tin `X-Forwarded-For`.
 
+</details>
+
 ### 3. Liên kết tài khoản (OAuth với sàn)
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 ```mermaid
 sequenceDiagram
@@ -283,7 +304,12 @@ sequenceDiagram
 6. `TOKEN_KEY` đổi hoặc mất thì token không giải mã được: `UCP_LINK_EXPIRED` nhưng link không bị đánh dấu hết hạn, khôi phục khóa là mọi link dùng lại được.
 7. Hủy liên kết (`DELETE .../links/{id}`) xóa token ngay; lời gọi tiếp theo của agent bị từ chối `UCP_NO_USER_LINK`.
 
+</details>
+
 ### 4. Tìm kiếm, sản phẩm và đợt bán
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 ```mermaid
 flowchart TD
@@ -303,7 +329,12 @@ flowchart TD
 - Một lỗi khác `UCP_PLATFORM_UNAVAILABLE` ở một sàn (ví dụ sàn không tồn tại) làm cả lời gọi lỗi, không thành `partial`.
 - `availability_type`: `in_stock`, `partial`, `out_of_stock`, hoặc `upcoming` khi sản phẩm là đợt bán chưa mở. Trạng thái đợt bán luôn là của sàn (`scheduled` thành `upcoming`, `public` thành `open`...), không tính theo đồng hồ của UCP.
 
+</details>
+
 ### 5. Checkout đến đơn hàng (UC-02)
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 Luồng chính. Phần 1: tạo đề xuất và user đồng ý.
 
@@ -384,7 +415,12 @@ flowchart TD
 - Dòng order bị xóa nhưng `trade.order_refusals` giữ vết: khóa, mã lỗi và lời của sàn. Checkout giữ `failure_code`, và các lệnh sau trả đúng lý do đó thay vì "hết hạn".
 - Đơn `reconciling` bị `cancel_order` từ chối (`UCP_BAD_REQUEST`, thử lại sau); trang xác nhận khi đó dặn user đừng mua lại.
 
+</details>
+
 ### 6. Hủy đơn (UC-03)
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 ```mermaid
 flowchart TD
@@ -415,7 +451,12 @@ flowchart TD
 - Hủy mà sàn trả timeout: UCP hỏi `getOrder`, thấy `cancelled` thì coi như xong, nếu chưa chắc thì báo lỗi để thử lại cùng khóa.
 - Hoàn tiền: UCP chỉ lưu `refund_ref` (code: adapter chưa có `getRefund`), không thực hiện hoàn tiền (ADR-008).
 
+</details>
+
 ### 7. Idempotency, outbox, expiry và event
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 ```mermaid
 flowchart TD
@@ -449,7 +490,12 @@ sequenceDiagram
 - (code) Stream đọc log bằng polling mỗi 1 giây thay vì fanout theo từng instance trong addendum C5, nên mọi instance đều thấy mọi event mà không cần broker.
 - Event hiện có: `OrderPlaced`, `OrderCancelled`, `OrderStatusChanged`, `PaymentFailed`, `CheckoutExpired`, `CheckoutCancelled`, `CheckoutExtended`, `ShippingMethodSelected`, và `DropOpened`, `DropSoldOut`, `DropClosed`, `DropRescheduled`.
 
+</details>
+
 ### 8. Đợt bán (drop)
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 ```mermaid
 sequenceDiagram
@@ -473,7 +519,12 @@ sequenceDiagram
 - Event `Drop*` đọc được với quyền `read_catalog`; mọi event khác cần `view_order`. Watch tự xóa khi đợt `sold_out` hoặc `closed`, hoặc sản phẩm biến mất (tính như `closed`).
 - Mua vẫn cần UserLink và bấm đồng ý như mọi đơn. Mới chạy với sàn giả (CHANGELOG): STATIX chưa gửi dữ liệu `drop`.
 
+</details>
+
 ### 9. Máy trạng thái
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 Đơn (bảng `ORDER_TRANSITIONS`, mọi thứ ngoài bảng bị bỏ qua):
 
@@ -533,7 +584,12 @@ stateDiagram-v2
 - (code) Máy trạng thái thanh toán trong `AGENTS.md` mục 7 có `processing` và `failed_final` (thử lại tối đa 3 lần); code chỉ có `pending`, `succeeded`, `failed`. Hoàn tiền: UCP chỉ giữ `refund_ref`, chưa theo dõi `initiated` hay `completed`. `reservation` cũng chưa là một cột riêng.
 - Checkout dùng xong vẫn ở `open` với `consumed_at` được đặt; trạng thái đơn nằm ở `trade.orders`. Đổi giao hàng hay mã giảm giá tạo checkout mới ở sàn, snapshot và hash mới, và xác nhận cũ bị xóa. `extend_checkout` chỉ một lần, không vượt hạn giữ hàng.
 
+</details>
+
 ### 10. So sánh ba sàn
+
+<details>
+<summary>Xem sơ đồ và chi tiết</summary>
 
 | | mock | statix | medusa |
 |---|---|---|---|
@@ -549,9 +605,13 @@ stateDiagram-v2
 
 Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `webhook_error`, `slow`. Adapter STATIX và Medusa kế thừa adapter của sàn giả, nên cùng khung gọi, breaker và cách đổi mã lỗi.
 
+</details>
+
 ## Deliverables
 
-### Architecture
+<details>
+<summary><b>Architecture</b></summary>
+
 | File | Mô tả |
 |------|-------|
 | `docs/adr/` | 12 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 010 đề xuất v1.1, 011 v1.2, 012 v1.2.1) |
@@ -562,7 +622,11 @@ Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `
 | `deliverables/RiskAnalysis.docx` | 13 rủi ro, Risk Matrix, rủi ro mới v1.1 |
 | `deliverables/ProtocolComparison.docx` | So sánh MCP, OpenAPI, GraphQL |
 
-### Business Analysis
+</details>
+
+<details>
+<summary><b>Business Analysis</b></summary>
+
 | File | Mô tả |
 |------|-------|
 | `deliverables/CungCoNenTang.docx` | Nghiên cứu nền tảng: thị trường, khách hàng, BMC |
@@ -572,7 +636,11 @@ Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `
 | `deliverables/PeopleSystemModel.docx` | 9 Use Cases, Roles/Permissions, State Tables, Decision Tables |
 | `deliverables/ProjectCharter.docx` | Project Charter |
 
-### Data
+</details>
+
+<details>
+<summary><b>Data</b></summary>
+
 | File | Mô tả |
 |------|-------|
 | `deliverables/DataModels.docx` | ERD, Data Dictionary (17 tables), Relationships |
@@ -581,13 +649,19 @@ Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `
 | `deliverables/ReportTable.docx` | 20 report |
 | `deliverables/TechStack.xlsx` | Stack, design patterns, phương pháp |
 
-### Reference
+</details>
+
+<details>
+<summary><b>Reference</b></summary>
+
 | File | Mô tả |
 |------|-------|
 | `deliverables/DA2_23520706_PhamPhuKhang.pdf`, `.docx` | Báo cáo đồ án đầy đủ, đã sửa theo đính chính v1.0 và có mục 5.6 đề xuất v1.1 |
 | `docs/UCP_Glossary.md` | Thuật ngữ |
 | `docs/UCP_v1.1_Addendum.md`, `deliverables/UCP_v1.1_Addendum.docx` | Đính chính và đề xuất v1.1 |
 | `diagrams/` | Toàn bộ diagram (BizArch, C4, Data, People & Systems) |
+
+</details>
 
 ## Tech Stack
 - **API:** Python / FastAPI
@@ -616,4 +690,4 @@ Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `
 
 ---
 
-*Đồ Án 2 — UIT — 2026*
+<div align="center"><sub>Đồ Án 2 · UIT · 2026</sub></div>
