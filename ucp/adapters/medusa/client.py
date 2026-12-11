@@ -1,6 +1,6 @@
 """Adapter for Medusa (our own self-hosted copy, v2). Browsing, quotes and shipping go through the Store API. Buying
 goes through the small /ucp routes of our Medusa project (checkout, order, lookup by key, pay page), because Medusa has
-no customer sign-in for an outside app and no lookup by idempotency key. Cancel is still to come. Medusa's own statuses
+no customer sign-in for an outside app and no lookup by idempotency key or cancel-if-unpaid. Medusa's own statuses
 are mapped to UCP's here.
 
 Medusa has one region per currency, so UCP's `region` (a delivery place) is not a Medusa region: the first VND region
@@ -18,7 +18,6 @@ TIMEOUT = 3.0
 HTTP = httpx.Client()  # its own pool (ADR-009)
 ADDRESS = {"country_code": "vn"}
 FIELDS = "id,title,description,*variants,*variants.calculated_price,+variants.inventory_quantity"
-NO_BUYING = "cancelling at Medusa is not available yet"
 
 
 class MedusaAdapter(MockPlatformAdapter):
@@ -136,20 +135,20 @@ class MedusaAdapter(MockPlatformAdapter):
     def renew_hold(self, token: str, platform_checkout_id: str) -> dict[str, Any]:
         raise UCPError(ErrorCode.BAD_REQUEST, "Medusa does not hold stock, so there is no hold to extend")
 
-    # -- cancel: the next phase -------------------------------------------------
-
-    def cancel_order(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+    def cancel_order(self, token: str, platform_order_id: str, idempotency_key: str,
+                     only_if_unpaid: bool = False) -> dict[str, Any]:
+        """Medusa checks "unpaid" and cancels in one step under a lock (only_if_unpaid); a paid order is refunded first."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", platform_order_id):
+            raise UCPError(ErrorCode.NOT_FOUND, "order not found")
+        r = self._call("POST", f"/ucp/orders/{platform_order_id}/cancel", token=token, key=idempotency_key, json={},
+                       params={"only_if_unpaid": "true"} if only_if_unpaid else None)
+        return {"order": _order(r["order"]), "refund_ref": r["refund_ref"]}
 
 
 def _order(m: dict[str, Any]) -> dict[str, Any]:
     """Medusa's order (as our /ucp routes send it) in the shape of the mock shop's orders."""
-    if m["status"] == "canceled":
-        status, pay = "cancelled", "failed" if m["payment_failed"] else "pending"
-    elif m["paid"]:
-        status, pay = "placed", "succeeded"
-    else:
-        status, pay = "pending_payment", "failed" if m["payment_failed"] else "pending"
+    pay = "succeeded" if m["paid"] else "failed" if m["payment_failed"] else "pending"  # a refunded order stays "succeeded"
+    status = "cancelled" if m["status"] == "canceled" else "placed" if m["paid"] else "pending_payment"
     return {"id": m["id"], "status": status, "payment_status": pay, "lines": m["lines"], "subtotal": m["subtotal"],
             "shipping_fee": m["shipping_fee"], "discount": m["discount"], "total": m["total"],
             "idempotency_key": m["idempotency_key"], "refund_ref": m["refund_ref"], "created_at": m["created_at"],
