@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     statix_webhook_secret: str = ""  # must equal STATIX's UCP_WEBHOOK_SECRET; unset = STATIX webhooks are refused
     medusa_base_url: str = "http://localhost:9100"  # our own Medusa (the mock shop uses 9000)
     medusa_publishable_key: str = ""  # unset = Medusa is off. Created in Medusa's admin (API keys)
+    medusa_client_id: str = "ucp"
+    medusa_confirm_client_id: str = "ucp-confirm"
+    medusa_client_secret: str = ""  # unset = linking to Medusa is off. Must equal Medusa's UCP_CLIENT_SECRET
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"
@@ -76,6 +79,9 @@ def platform_auth(platform_id: str) -> PlatformAuth | None:
     if platform_id == "statix" and s.statix_client_secret:
         base = s.statix_base_url.rstrip("/")
         return PlatformAuth(base, f"{base}/api/shop", s.statix_client_id, s.statix_confirm_client_id, s.statix_client_secret)
+    if platform_id == "medusa" and s.medusa_client_secret:
+        base = s.medusa_base_url.rstrip("/")
+        return PlatformAuth(base, f"{base}/ucp", s.medusa_client_id, s.medusa_confirm_client_id, s.medusa_client_secret)
     return None
 
 

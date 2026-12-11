@@ -131,3 +131,45 @@ def test_medusa_is_off_without_a_publishable_key(monkeypatch):
         assert get_adapter("medusa", httpx.Client()).platform_id == "medusa"
     finally:
         get_settings.cache_clear()
+
+
+# -- linking: Medusa's OAuth routes are tested live (see PROGRESS.md); here Medusa is faked over HTTP --
+
+def test_linking_medusa_is_off_until_a_secret_is_set(ucp):
+    from tests.conftest import agent
+    agent_id, _, auth = agent(ucp)
+    r = ucp.post(f"/v1/agents/{agent_id}/links", json={"platform_id": "medusa"}, headers=auth)
+    assert (r.status_code, r.json()["error"]["code"]) == (400, "UCP_BAD_REQUEST")
+
+
+def test_linking_medusa_sends_the_user_to_medusa_and_stores_the_customer(ucp, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from tests.conftest import agent
+    from ucp.api.main import app
+    from ucp.common.db import connect
+
+    monkeypatch.setattr(get_settings(), "medusa_client_secret", "shared-secret")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path == "/oauth/token":
+            return httpx.Response(200, json={"access_token": "a" * 43, "refresh_token": "r" * 43, "expires_in": 3600})
+        if request.url.path == "/ucp/me":
+            assert request.headers["authorization"] == "Bearer " + "a" * 43
+            return httpx.Response(200, json={"id": "cus_1", "name": "Khang Test"})
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "no"}})
+
+    monkeypatch.setattr(app.state, "platform_http", httpx.Client(transport=httpx.MockTransport(handler)), raising=False)
+    agent_id, _, auth = agent(ucp)
+    r = ucp.post(f"/v1/agents/{agent_id}/links", json={"platform_id": "medusa"}, headers=auth)
+    assert r.status_code == 201
+    url = urlparse(r.json()["auth_url"])
+    q = parse_qs(url.query)
+    assert (url.netloc, url.path, q["client_id"]) == ("localhost:9100", "/oauth/authorize", ["ucp"])
+    assert ucp.get("/oauth/callback", params={"code": "c" * 20, "state": q["state"][0]}).status_code == 200
+    assert next(c for c in seen if c.url.path == "/oauth/token").url.port == 9100
+    with connect() as conn:
+        row = conn.execute("SELECT platform_id, platform_user, status FROM identity.user_links").fetchone()
+    assert (row["platform_id"], row["platform_user"], row["status"]) == ("medusa", "cus_1", "active")
