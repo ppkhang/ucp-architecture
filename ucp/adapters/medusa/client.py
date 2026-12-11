@@ -1,5 +1,7 @@
-"""Adapter for Medusa (our own self-hosted copy, v2 Store API). Browsing, quotes and shipping options only for now:
-every buying method refuses until the checkout phase is built. The mapping lives here, Medusa is left as it is.
+"""Adapter for Medusa (our own self-hosted copy, v2). Browsing, quotes and shipping go through the Store API. Buying
+goes through the small /ucp routes of our Medusa project (checkout, order, lookup by key, pay page), because Medusa has
+no customer sign-in for an outside app and no lookup by idempotency key. Cancel is still to come. Medusa's own statuses
+are mapped to UCP's here.
 
 Medusa has one region per currency, so UCP's `region` (a delivery place) is not a Medusa region: the first VND region
 is used and the delivery place is only checked against the country (Vietnam)."""
@@ -16,7 +18,7 @@ TIMEOUT = 3.0
 HTTP = httpx.Client()  # its own pool (ADR-009)
 ADDRESS = {"country_code": "vn"}
 FIELDS = "id,title,description,*variants,*variants.calculated_price,+variants.inventory_quantity"
-NO_BUYING = "buying from Medusa is not available yet"
+NO_BUYING = "cancelling at Medusa is not available yet"
 
 
 class MedusaAdapter(MockPlatformAdapter):
@@ -36,6 +38,8 @@ class MedusaAdapter(MockPlatformAdapter):
             body = r.json()
         except ValueError:
             return None, None
+        if isinstance(body.get("error"), dict):  # our /ucp routes: already { error: { code, message } }
+            return body["error"].get("code"), body["error"].get("message")
         message = body.get("message")
         if body.get("code") == "insufficient_inventory":
             return "OUT_OF_STOCK", message
@@ -47,7 +51,7 @@ class MedusaAdapter(MockPlatformAdapter):
 
     def capabilities(self) -> dict[str, Any]:
         return {"holds": False, "webhooks": False, "hosted_confirmation_page": False, "cod": False,
-                "partial_cancel": False, "drops": False, "buying": False}
+                "partial_cancel": False, "drops": False, "buying": True}
 
     def _region_id(self) -> str:
         if self._region is None:
@@ -100,28 +104,57 @@ class MedusaAdapter(MockPlatformAdapter):
                 "discount": cart["discount_total"], "total": cart["total"], "shipping_method_id": chosen["id"],
                 "promo_code": promo_code, "in_stock": True}  # a cart refuses stock the shop lacks, so it is in stock
 
-    # -- buying: a later phase ------------------------------------------------
+    # -- buying (the /ucp routes of our Medusa) -------------------------------
 
-    def create_checkout(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+    def create_checkout(self, token: str, items: list[dict[str, Any]], region: str,
+                        shipping_method_id: str | None = None, promo_code: str | None = None) -> dict[str, Any]:
+        # no hold at Medusa, so the checkout says so and the proposal reads "stock not guaranteed"
+        return {**self._call("POST", "/ucp/checkouts", token=token, json={
+            "items": self._items(items), "shipping_method_id": shipping_method_id, "promo_code": promo_code}),
+            "region": region, "promo_code": promo_code}
 
-    def place_order(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+    def place_order(self, token: str, checkout_id: str, idempotency_key: str) -> dict[str, Any]:
+        return _order(self._call("POST", "/ucp/orders", token=token, key=idempotency_key,
+                                 json={"checkout_id": checkout_id}))
 
-    def get_order(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+    def get_order(self, token: str, platform_order_id: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", platform_order_id):
+            raise UCPError(ErrorCode.NOT_FOUND, "order not found")
+        return _order(self._call("GET", f"/ucp/orders/{platform_order_id}", token=token))
 
-    def get_order_by_key(self, *args: Any, **kwargs: Any) -> dict[str, Any] | None:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+    def get_order_by_key(self, token: str, idempotency_key: str) -> dict[str, Any] | None:
+        try:
+            return _order(self._call("GET", "/ucp/orders", token=token, params={"idempotency_key": idempotency_key}))
+        except UCPError as e:
+            if e.code == ErrorCode.NOT_FOUND:
+                return None
+            raise
+
+    def release_hold(self, token: str, platform_checkout_id: str) -> None:
+        return None  # nothing is held, and an unused cart harms nobody
+
+    def renew_hold(self, token: str, platform_checkout_id: str) -> dict[str, Any]:
+        raise UCPError(ErrorCode.BAD_REQUEST, "Medusa does not hold stock, so there is no hold to extend")
+
+    # -- cancel: the next phase -------------------------------------------------
 
     def cancel_order(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
 
-    def renew_hold(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
 
-    def release_hold(self, *args: Any, **kwargs: Any) -> None:
-        raise UCPError(ErrorCode.BAD_REQUEST, NO_BUYING)
+def _order(m: dict[str, Any]) -> dict[str, Any]:
+    """Medusa's order (as our /ucp routes send it) in the shape of the mock shop's orders."""
+    if m["status"] == "canceled":
+        status, pay = "cancelled", "failed" if m["payment_failed"] else "pending"
+    elif m["paid"]:
+        status, pay = "placed", "succeeded"
+    else:
+        status, pay = "pending_payment", "failed" if m["payment_failed"] else "pending"
+    return {"id": m["id"], "status": status, "payment_status": pay, "lines": m["lines"], "subtotal": m["subtotal"],
+            "shipping_fee": m["shipping_fee"], "discount": m["discount"], "total": m["total"],
+            "idempotency_key": m["idempotency_key"], "refund_ref": m["refund_ref"], "created_at": m["created_at"],
+            "payment_deadline": None, "payment_url": m["payment_url"] if status == "pending_payment" else None,
+            "order_url": m["order_url"]}
 
 
 def _eta_days(option: dict[str, Any]) -> int | None:
