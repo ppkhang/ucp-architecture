@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11: Medusa: sàn thứ ba, duyệt, liên kết, mua, hủy và webhook (4a đến 4c)
+
+- Sàn thứ ba `medusa`, shop Medusa tự dựng (dự án riêng, cổng 9100), nối qua `ucp/adapters/medusa/`: tìm kiếm, liên kết tài khoản, checkout, đặt đơn, tra đơn theo khóa idempotency.
+- Không giữ hàng: đề xuất ghi "không đảm bảo tồn kho", `create_checkout` có thể trả `UCP_INSUFFICIENT_STOCK`. Địa chỉ giao là địa chỉ mặc định của khách trong Medusa; chưa có thì shop từ chối (`UCP_FORBIDDEN`). Thanh toán là giả.
+- Hủy đơn: chưa trả tiền thì hủy ngay (`only_if_unpaid`); đã trả thì cần user đồng ý trên trang xác nhận, có hoàn tiền.
+- Webhook có chữ ký (header `x-medusa-`, khóa `MEDUSA_WEBHOOK_SECRET`) báo đã trả, thất bại, đã hủy; trống thì từ chối và UCP tự hỏi lại trong khoảng 30 giây.
+- Hướng dẫn MCP, README và `.env.example` cập nhật. Không đổi UCP API hay hợp đồng.
+
 ## 2026-12-10: v1.2 phần A, theo dõi đợt bán (ADR-011)
 
 - Catalog: sản phẩm bán theo đợt có trường `drop`; `availability_type` thêm `upcoming`.

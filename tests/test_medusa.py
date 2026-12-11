@@ -335,3 +335,56 @@ def test_linking_medusa_sends_the_user_to_medusa_and_stores_the_customer(ucp, mo
     with connect() as conn:
         row = conn.execute("SELECT platform_id, platform_user, status FROM identity.user_links").fetchone()
     assert (row["platform_id"], row["platform_user"], row["status"]) == ("medusa", "cus_1", "active")
+
+
+# -- webhooks --
+
+def _signed(secret, body, prefix="x-medusa-"):
+    import hashlib, hmac, time
+    ts = str(int(time.time()))
+    sig = "sha256=" + hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return {prefix + "timestamp": ts, prefix + "signature": sig, prefix + "event-id": "evt_" + sig[-8:]}
+
+
+def test_medusa_webhooks_are_checked_with_their_own_header_prefix_and_secret(ucp, monkeypatch):
+    monkeypatch.setattr(get_settings(), "medusa_webhook_secret", "whsec")
+    body = b'{"id":"evt_1","type":"order.paid","data":{"order_id":"order_none","status":"placed"}}'
+    assert ucp.post("/v1/platform-events/medusa", content=body, headers=_signed("whsec", body)).status_code == 202
+    for headers in (_signed("other", body), _signed("whsec", body, prefix="x-mock-")):
+        r = ucp.post("/v1/platform-events/medusa", content=body, headers=headers)
+        assert (r.status_code, r.json()["error"]["code"]) == (401, "UCP_UNAUTHORIZED")
+
+
+def test_medusa_webhooks_are_refused_while_no_secret_is_set(ucp, monkeypatch):
+    monkeypatch.setattr(get_settings(), "medusa_webhook_secret", "")
+    body = b"{}"
+    r = ucp.post("/v1/platform-events/medusa", content=body, headers=_signed("", body))
+    assert (r.status_code, r.json()["error"]["code"]) == (404, "UCP_NOT_FOUND")
+
+
+def test_medusa_paid_and_cancelled_events_move_the_order(ucp, monkeypatch):
+    import uuid
+    from ucp.common.db import connect
+    monkeypatch.setattr(get_settings(), "medusa_webhook_secret", "whsec")
+    cid, oid, agent = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with connect() as conn:  # rows made directly: a full medusa checkout is not needed to test the webhook
+        conn.execute("INSERT INTO trade.checkouts (id, agent_id, link_id, platform_id, platform_user, platform_checkout_id, items, region,"
+                     " proposal, proposal_hash, expires_at) VALUES (%s, %s, %s, 'medusa', 'cus_1', 'cart_1', '[]', 'vn', '{}', 'h',"
+                     " now() + interval '1 hour')", (cid, agent, uuid.uuid4()))
+        conn.execute("INSERT INTO trade.orders (id, checkout_id, agent_id, platform_id, link_id, idempotency_key, platform_order_id)"
+                     " VALUES (%s, %s, %s, 'medusa', %s, 'k', 'order_1')", (oid, cid, agent, uuid.uuid4()))
+
+    def send(event_id, etype, data):
+        body = json.dumps({"id": event_id, "type": etype, "data": {"order_id": "order_1", **data}}).encode()
+        h = _signed("whsec", body)
+        h["x-medusa-event-id"] = event_id
+        assert ucp.post("/v1/platform-events/medusa", content=body, headers=h).status_code == 202
+
+    def row():
+        with connect() as conn:
+            return conn.execute("SELECT status, payment_status, refund_ref FROM trade.orders WHERE id = %s", (oid,)).fetchone()
+
+    send("e1", "order.paid", {})
+    assert (row()["status"], row()["payment_status"]) == ("placed", "succeeded")
+    send("e2", "order.cancelled", {"status": "cancelled", "refund_ref": "ref_1"})
+    assert (row()["status"], row()["refund_ref"]) == ("cancelled", "ref_1")
