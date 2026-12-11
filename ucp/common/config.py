@@ -15,6 +15,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://ucp:ucp@127.0.0.1:5432/ucp"
     redis_url: str = "redis://localhost:6379/0"
+    rate_limit_per_minute: int = 60  # per agent, every authenticated call (APISpecs: UCP_RATE_LIMITED)
+    daily_intent_quota: int = 1000  # per agent per UTC day, `POST /v1/intent` only (free tier; the number is a starting value)
     # Secrets: dev defaults only, set real values in .env outside local dev.
     jwt_secret: str = Field(default_factory=lambda: secrets.token_urlsafe(32))  # unset = random per process (dev only)
     # unset = random per process (dev only): stored platform tokens stop decrypting after a restart

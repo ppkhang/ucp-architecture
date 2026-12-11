@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from ucp.common.errors import ErrorCode, UCPError
 from ucp.common.links import trim_link
 from ucp.modules.catalog import drops
+from ucp.modules.gateway.limiter import limiter
 from ucp.modules.identity.router import current_agent
 from ucp.modules.trade import agreed, cancel, idempotency, service
 
@@ -42,6 +43,7 @@ def intent(body: IntentIn, request: Request, agent_id: str = Depends(current_age
     handler = HANDLERS.get(body.method)
     if not handler:
         raise UCPError(ErrorCode.BAD_REQUEST, f"method {body.method} is not available")
+    limiter.check_intent(agent_id)  # daily quota; with Redis down a write is refused (R-14)
     http = request.app.state.platform_http
     return idempotency.run(agent_id, idempotency_key, body.model_dump(),
                            lambda: handler(agent_id, idempotency_key, body.params, http))

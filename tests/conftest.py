@@ -2,6 +2,7 @@
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import redis
 from fastapi.testclient import TestClient
 
 from mock_platform.main import create_app as create_shop
@@ -9,6 +10,7 @@ from mock_platform.store import Config
 from ucp.api.main import app
 from ucp.common.config import get_settings
 from ucp.common.db import connect
+from ucp.modules.gateway.limiter import limiter
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +24,12 @@ def _fresh_breakers():
 
 @pytest.fixture
 def ucp():
+    # Redis db 15 is the tests' own: it is emptied here, so never point REDIS_URL at a db you care about
+    get_settings().redis_url = "redis://127.0.0.1:6379/15"
+    get_settings().rate_limit_per_minute, get_settings().daily_intent_quota = 100_000, 100_000  # limiter tests set their own
+    redis.Redis.from_url(get_settings().redis_url).flushdb()
+    limiter._local.clear()
+    limiter._down_until = 0.0
     shop = TestClient(create_shop(Config(webhook_secret=get_settings().mock_webhook_secret)))
     app.state.platform_http = shop
     with TestClient(app) as c:  # runs lifespan: applies schemas

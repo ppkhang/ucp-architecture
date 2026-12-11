@@ -589,7 +589,11 @@ components:
 
   responses:
     Error:
-      description: Error. The code decides the HTTP status (see ErrorCode).
+      description: Error. The code decides the HTTP status (see ErrorCode). UCP_RATE_LIMITED, UCP_QUOTA_EXCEEDED and the limiter's UCP_PLATFORM_UNAVAILABLE (Redis down) also send a Retry-After header (seconds) and details.retry_after.
+      headers:
+        Retry-After:
+          description: Seconds to wait. Only on limiter answers.
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }

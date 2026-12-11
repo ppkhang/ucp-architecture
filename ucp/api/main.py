@@ -47,7 +47,8 @@ outbox.HANDLERS.append(notification.record)
 async def ucp_error(request: Request, e: UCPError) -> JSONResponse:
     # path only: query strings carry sign-in codes (hard rule 13)
     log.warning("%s %s refused: %s %s", request.method, request.url.path, e.code.value, e.message)
-    return JSONResponse(e.body(), status_code=e.status)
+    retry = e.details.get("retry_after") if isinstance(getattr(e, "details", None), dict) else None
+    return JSONResponse(e.body(), status_code=e.status, headers={"Retry-After": str(retry)} if retry else None)
 
 
 @app.exception_handler(RequestValidationError)

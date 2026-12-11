@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11: v1.2 phần C, giới hạn tốc độ và quota bằng Redis
+
+- Gateway giới hạn theo từng Agent, đếm trong Redis (dùng chung cho mọi instance UCP). Mọi lời gọi đã xác thực tính vào cửa sổ một phút: quá 60 lần mỗi phút (`RATE_LIMIT_PER_MINUTE`) thì 429 `UCP_RATE_LIMITED`. Cửa sổ cố định, nên một đợt dồn qua ranh giới phút có thể lên tới gấp đôi giới hạn.
+- Mỗi `POST /v1/intent` còn tính vào cửa sổ theo ngày UTC: quá 1000 mỗi ngày (`DAILY_INTENT_QUOTA`, giá trị khởi đầu cho gói miễn phí) thì 429 `UCP_QUOTA_EXCEEDED`. Số đếm gồm cả lần phát lại idempotent và intent lỗi.
+- Hai lỗi 429 có header `Retry-After` và `details.retry_after` (giây đến cửa sổ kế tiếp).
+- Redis ngừng: lời gọi đọc (mọi thứ trừ `POST /v1/intent`) dùng bộ đếm trong từng tiến trình (cùng giới hạn, tính riêng mỗi tiến trình); `POST /v1/intent` bị từ chối 503 `UCP_PLATFORM_UNAVAILABLE` (`details.retry_after` 5), vì ghi mà không có số đếm chung thì không được cho qua (addendum R-14, AGENTS.md mục 9). Sau một lỗi, UCP không hỏi Redis trong 5 giây để request không phải chờ timeout.
+- Thêm thư viện `redis`. Từ nay chạy UCP và test đều cần Redis (compose đã có; CI thêm service Redis; test dùng Redis db 15 và xóa sạch db này).
+- Không thêm mã lỗi hay endpoint; chỉ thêm header `Retry-After`. Hai con số 60 và 1000 là đề xuất, spec chỉ nói 60 req/min.
+
 ## 2026-12-11: v1.2 phần C, tìm kiếm nhiều sàn (`partial`)
 
 - `GET /v1/products` nhận `platform_id` là một sàn hoặc tối đa 5 sàn cách nhau bằng dấu phẩy (ví dụ `mock,statix,medusa`); trùng thì bỏ bớt. Các sàn được hỏi song song, kết quả gộp, mỗi sản phẩm mang `platform_id` riêng.

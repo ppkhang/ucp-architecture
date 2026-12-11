@@ -6,13 +6,16 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from ucp.common.errors import ErrorCode, UCPError
+from ucp.modules.gateway.limiter import limiter
 from ucp.modules.identity import service
 
 router = APIRouter()
 
 
 def current_agent(authorization: str | None = Header(None)) -> str:
-    return service.authenticate(authorization)
+    agent_id = service.authenticate(authorization)
+    limiter.check_rate(agent_id)
+    return agent_id
 
 
 def own_agent(agent_id: uuid.UUID, me: str = Depends(current_agent)) -> str:

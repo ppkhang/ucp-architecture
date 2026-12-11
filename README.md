@@ -47,14 +47,14 @@ Sau khi bảo vệ, thiết kế v1.0 được chạy thử với các kịch b�
 
 - **Phần A:** 19 điểm đính chính (số liệu và tên gọi lệch nhau giữa các phần).
 - **Phần B:** 18 điểm yếu thiết kế. Nguyên nhân gốc: Trade coi tồn kho, giá và đơn hàng là dữ liệu của UCP, trong khi sàn mới là bên nắm chúng.
-- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-011](docs/adr/).
+- **Phần C:** thiết kế v1.1, sàn là nguồn sự thật, kèm [ADR-006 đến ADR-010](docs/adr/). Sau đó thêm ADR-011 (đợt bán, v1.2) và ADR-012 (khóa API mồi, v1.2.1).
 - **Phần D:** thứ tự hiện thực nếu xây UCP thành phần mềm chạy được.
 
 v1.1 là thiết kế sau bảo vệ, không thuộc báo cáo đã nộp. Đang hiện thực từng bước, xem mục [Hiện thực v1.1](#hiện-thực-v11-đang-xây). Thay đổi từng file ở [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Hiện thực v1.1 (đang xây)
 
-> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 chưa làm. Mua hàng chỉ chạy với sàn giả (`mock_platform/`). Sàn thứ hai là [STATIX](#sàn-thử-nghiệm-statix): xem, giữ chỗ, đặt, trả (giả) và hủy đều chạy thử được trên máy. Nối với Claude: xem phần MCP server bên dưới.
+> **Đang xây, chưa dùng được thật.** Bước 1 đến 10 xong, bước 11 (deploy) hoãn, chưa có ngày; chưa có demo công khai trước Drop 001 (20/12/2026). Có 3 sàn: sàn giả (`mock_platform/`), [STATIX](#sàn-thử-nghiệm-statix) và [Medusa](#sàn-thử-nghiệm-medusa). Với STATIX và Medusa, xem hàng, liên kết tài khoản, đặt, trả (giả), hủy và webhook đều chạy thử được trên máy. Nối với Claude: xem phần MCP server bên dưới.
 
 Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bước). Python 3.12, FastAPI, modular monolith.
 
@@ -70,7 +70,15 @@ Hiện thực theo `docs/UCP_v1.1_Addendum.md` phần D (thứ tự xây 11 bư�
 | 8 | Notification: log event theo từng agent, SSE `/v1/events/stream`, phát lại `/v1/events?after=` | Xong |
 | 9 | Hủy đơn (đơn đã trả tiền qua trang xác nhận; bấm đồng ý là thực hiện luôn), `select_shipping_method`, `apply_promotion`, `extend_checkout`, `cancel_checkout`, BR-26 | Xong |
 | 10 | MCP server (`mcp_server/`): 16 tool, stdio và Streamable HTTP có OAuth | Xong. Đã thử trong Claude chat qua custom connector; thay đổi cuối (bấm đồng ý là thực hiện luôn) mới qua test tự động |
-| 11 | Deploy | Chưa làm |
+| 11 | Deploy | Hoãn, chưa có ngày |
+
+Sau bước 10 đã thêm (xem [`CHANGELOG.md`](CHANGELOG.md)):
+
+- **Đợt bán (ADR-011, v1.2):** intent `watch_drop` và `unwatch_drop` (chỉ cần `read_catalog`), DropWatcher, `availability_type: upcoming`. Mới chạy với sàn giả: STATIX chưa gửi dữ liệu `drop`.
+- **Tìm kiếm nhiều sàn:** `GET /v1/products` nhận `platform_id` là danh sách tối đa 5 sàn cách nhau bằng dấu phẩy, kết quả gộp và có `partial: true` khi một sàn không trả lời. Chi tiết, giá và tồn kho vẫn một sàn.
+- **Khóa API mồi (ADR-012, v1.2.1):** khóa mồi lưu dạng hash, trúng mồi trả y như khóa sai và ghi cảnh báo (bảng `identity.honeytoken_hits`, một dòng log có giới hạn tần suất). Tạo và xem bằng `python -m ucp.tools.honeytoken new --planted-at "<nơi đặt>"` và `hits`. Chỉ đặt khóa mồi khi deploy.
+
+- **Giới hạn tốc độ và quota (v1.2 phần C):** mỗi Agent tối đa 60 lời gọi mỗi phút (`RATE_LIMIT_PER_MINUTE`, 429 `UCP_RATE_LIMITED`) và 1000 `POST /v1/intent` mỗi ngày UTC (`DAILY_INTENT_QUOTA`, 429 `UCP_QUOTA_EXCEEDED`), đếm trong Redis, kèm header `Retry-After`. **Cần Redis** (`REDIS_URL`) để chạy UCP và test. Redis ngừng thì lời gọi đọc dùng bộ đếm trong tiến trình, còn `POST /v1/intent` bị từ chối 503.
 
 Chạy thử:
 
@@ -162,7 +170,7 @@ Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_
 ### Architecture
 | File | Mô tả |
 |------|-------|
-| `docs/adr/` | 11 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 011 đề xuất v1.1) |
+| `docs/adr/` | 12 ADR dạng Markdown (001 đến 005 của v1.0, 006 đến 010 đề xuất v1.1, 011 v1.2, 012 v1.2.1) |
 | `deliverables/ADRs.docx` | Bản Word của các ADR |
 | `deliverables/C4Model.docx` | C4 Level 1 đến 3, Level 4 cho extension interfaces |
 | `deliverables/Bounded Context Map.docx` | Context map giữa 6 Bounded Context |
@@ -219,6 +227,8 @@ Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_
 | ADR-008 | v1.1: Sàn là merchant of record |
 | ADR-009 | v1.1: Một gateway đa sàn dùng chung |
 | ADR-010 | v1.1: Outbox, idempotency, ExpiryWorker |
+| ADR-011 | v1.2: Hỗ trợ đợt bán (drop), theo dõi bằng `watch_drop` |
+| ADR-012 | v1.2.1: Khóa API mồi (honeytoken) |
 
 ---
 
