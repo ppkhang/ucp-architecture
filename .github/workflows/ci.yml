@@ -15,8 +15,13 @@ jobs:
           POSTGRES_DB: ucp
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U ucp" --health-interval 2s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 15
     env:
       DATABASE_URL: postgresql://ucp:ucp@127.0.0.1:5432/ucp
+      REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

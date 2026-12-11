@@ -204,6 +204,12 @@ data: { "event_type": "OrderStatusChanged", "payload": { "order_id": "uuid", "ol
 
 Tổng: 18 error codes.
 
+Giới hạn tốc độ và quota (v1.2, đếm trong Redis theo từng Agent):
+- `UCP_RATE_LIMITED`: mọi lời gọi đã xác thực, quá 60 mỗi phút (cửa sổ cố định một phút, cấu hình `RATE_LIMIT_PER_MINUTE`).
+- `UCP_QUOTA_EXCEEDED`: `POST /intent` quá 1000 mỗi ngày UTC (`DAILY_INTENT_QUOTA`, giá trị đề xuất cho gói miễn phí). Số đếm gồm cả lần phát lại idempotent và intent lỗi. Mã này cũng dùng cho BR-26 và giới hạn theo dõi đợt bán.
+- Cả hai trả header `Retry-After` và `details.retry_after` (giây đến cửa sổ kế tiếp).
+- Redis ngừng: lời gọi đọc dùng bộ đếm trong từng tiến trình (cùng giới hạn); `POST /intent` bị từ chối 503 `UCP_PLATFORM_UNAVAILABLE` với `Retry-After: 5`, vì ghi mà không có số đếm chung thì không được cho qua.
+
 ---
 
 ## v1.1 (đề xuất, chưa hiện thực)
