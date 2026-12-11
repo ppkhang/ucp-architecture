@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     statix_confirm_client_id: str = "ucp-confirm"
     statix_client_secret: str = ""  # unset = linking to STATIX is off. Must equal STATIX's UCP_CLIENT_SECRET
     statix_webhook_secret: str = ""  # must equal STATIX's UCP_WEBHOOK_SECRET; unset = STATIX webhooks are refused
+    medusa_base_url: str = "http://localhost:9100"  # our own Medusa (the mock shop uses 9000)
+    medusa_publishable_key: str = ""  # unset = Medusa is off. Created in Medusa's admin (API keys)
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"
