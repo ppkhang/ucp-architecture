@@ -167,9 +167,16 @@ paths:
       tags: [catalog]
       operationId: searchProducts
       summary: Search products (live through the adapter, short cache)
-      description: Scope read_catalog. If one platform does not answer, partial is true.
+      description: >-
+        Scope read_catalog. platform_id may list up to 5 platforms separated by commas (mock,statix,medusa); they are
+        asked at once and the results are merged. If at least one listed platform does not answer, partial is true;
+        if none answers the call fails with 503. An unknown platform in the list is a 404 for the whole call.
       parameters:
-        - $ref: "#/components/parameters/PlatformId"
+        - name: platform_id
+          in: query
+          required: true
+          description: One platform, or up to 5 separated by commas.
+          schema: { type: string, example: "mock,statix" }
         - { name: q, in: query, schema: { type: string } }
         - { name: category, in: query, schema: { type: string } }
         - { name: max_price, in: query, schema: { type: integer, minimum: 0 }, description: VND }

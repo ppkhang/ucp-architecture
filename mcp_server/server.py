@@ -28,6 +28,7 @@ NEVER ask the user to tell you when they have confirmed or paid. Show the link, 
 
 1. If a tool answers UCP_NO_USER_LINK or UCP_LINK_EXPIRED, call link_account and give the user the auth_url.
 2. search_products and get_product, then create_checkout. Show the user the proposal and confirm_url.
+   search_products can search several shops in one call (platform_id "mock,statix"); if partial is true, tell the user one shop did not answer.
 3. In the same reply, after writing the link, call confirm_order with wait_for_user=true. Agreeing on the page
    places the order, and this call returns it as soon as that happens. You cannot confirm a purchase, or the cancellation of a paid order: only the user can,
    signed in to the shop. Never say they agreed unless a tool result shows it.
@@ -73,7 +74,11 @@ def build_server(ucp: UCPClient, **settings: Any) -> MCPServer:
 
     @mcp.tool(annotations=READ)
     def search_products(query: str = "", platform_id: str = "mock", max_price: int | None = None) -> dict:
-        """Search the shop. An empty query lists everything. Prices are VND."""
+        """Search the shop. An empty query lists everything. Prices are VND.
+
+        platform_id may be a comma-separated list such as "mock,statix,medusa" to search several shops at once.
+        If `partial` is true in the result, at least one shop did not answer.
+        """
         params = {"platform_id": platform_id, "q": query}
         if max_price is not None:
             params["max_price"] = max_price

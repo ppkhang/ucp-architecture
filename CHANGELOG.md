@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11: v1.2 phần C, tìm kiếm nhiều sàn (`partial`)
+
+- `GET /v1/products` nhận `platform_id` là một sàn hoặc tối đa 5 sàn cách nhau bằng dấu phẩy (ví dụ `mock,statix,medusa`); trùng thì bỏ bớt. Các sàn được hỏi song song, kết quả gộp, mỗi sản phẩm mang `platform_id` riêng.
+- `partial: true` khi ít nhất một sàn trong danh sách không trả lời (quá thời gian, circuit breaker mở, sàn tắt). Không sàn nào trả lời: 503 `UCP_PLATFORM_UNAVAILABLE`; sàn không tồn tại: 404 `UCP_NOT_FOUND`; danh sách rỗng hoặc quá 5: 400 `UCP_BAD_REQUEST`.
+- Chi tiết, giá và tồn kho vẫn chỉ một sàn. Không thêm mã lỗi, API chỉ thêm, một sàn chạy như trước.
+- Thay đổi hợp đồng đã được Khang duyệt ngày 2026-12-11 (ADR-009 đã ghi tìm kiếm nhiều sàn trả `partial`).
+- Tool MCP `search_products` ghi rõ cách dùng danh sách sàn và `partial`. Cập nhật `specs/openapi.yaml` và `specs/APISpecs.md`.
+
 ## 2026-12-11: v1.2.1, honeytoken khóa API (ADR-012)
 
 - Khóa API mồi lưu dạng hash trong `identity.honeytokens`; trúng mồi trả y như khóa sai và ghi cảnh báo sau khi đã trả lời.

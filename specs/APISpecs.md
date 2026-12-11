@@ -72,6 +72,8 @@ Xem permissions hiện tại.
 ### GET /products?q={keyword}&category={cat}&max_price={n}&page={n}&limit={n}
 Tìm kiếm sản phẩm.
 
+`platform_id` là một sàn hoặc tối đa 5 sàn cách nhau bằng dấu phẩy (ví dụ `mock,statix,medusa`); trùng thì bỏ bớt. Các sàn được hỏi song song, kết quả gộp lại, mỗi sản phẩm mang `platform_id` của sàn đó. `partial: true` khi có ít nhất một sàn trong danh sách không trả lời (quá thời gian, circuit breaker mở, sàn tắt). Không sàn nào trả lời: 503 `UCP_PLATFORM_UNAVAILABLE`. Có sàn không tồn tại: 404 `UCP_NOT_FOUND`. Danh sách rỗng hoặc quá 5 sàn: 400 `UCP_BAD_REQUEST`. Chi tiết, giá và tồn kho vẫn chỉ một sàn. Một sàn thì chạy như trước.
+
 **Response:**
 ```json
 {
@@ -227,6 +229,7 @@ Theo [`docs/UCP_v1.1_Addendum.md`](../docs/UCP_v1.1_Addendum.md) và ADR-006 đ�
 | E2 | GET | `/events?after={seq}` | Poll dự phòng cho SSE, phát lại theo số thứ tự | JWT |
 
 ### Thay đổi endpoint hiện có
+- **GET /products:** `platform_id` nhận danh sách tối đa 5 sàn cách nhau bằng dấu phẩy, response thêm `partial` (xem mục Catalog). Không thêm mã lỗi.
 - **create_checkout:** response thêm `confirm_url` và `hold_expires_at` (null nếu sàn không giữ hàng). `expires_at` = thời điểm sớm hơn giữa TTL checkout và hạn giữ hàng.
 - **confirm_order:** cần bản ghi xác nhận của user, thiếu thì trả `UCP_CONFIRMATION_REQUIRED`. Response: `{ order_id, status: "pending_payment", payment_url }`. `placed` đến sau qua event `OrderPlaced`.
 - **cancel_order:** scope `cancel_order`, user xác nhận qua trang xác nhận (trừ đơn chưa thanh toán, xem dưới). Sàn quyết định (`UCP_CANNOT_CANCEL`).
