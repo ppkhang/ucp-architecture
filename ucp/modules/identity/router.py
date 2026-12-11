@@ -1,7 +1,9 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from ucp.common.errors import ErrorCode, UCPError
 from ucp.modules.identity import service
@@ -38,8 +40,19 @@ def register(body: AgentIn) -> dict:
 
 
 @router.post("/v1/auth/token")
-def token(body: TokenIn, x_api_key: str | None = Header(None)) -> dict:
-    return service.issue_token(x_api_key)
+def token(body: TokenIn, request: Request, x_api_key: str | None = Header(None)):
+    try:
+        return service.issue_token(x_api_key)
+    except UCPError as e:
+        decoy = service.decoy_id(x_api_key) if e.code == ErrorCode.UNAUTHORIZED else None
+        if not decoy:
+            raise
+        # A honeytoken answers exactly like a wrong key (ADR-012). The alert is written after the answer has gone out,
+        # and the response is returned, not raised: a raised error would drop the task. The source is the connection's
+        # address, never X-Forwarded-For (anyone can forge it); trusted proxies belong with the deploy step.
+        response = JSONResponse(e.body(), status_code=e.status)
+        response.background = BackgroundTask(service.record_hit, decoy, request.client.host if request.client else None)
+        return response
 
 
 @router.get("/v1/agents/{agent_id}/permissions")

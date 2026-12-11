@@ -1,5 +1,6 @@
 """Identity context: agents, API keys, agent JWTs, user links, platform tokens."""
 import hashlib
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,8 @@ from ucp.adapters import PLATFORMS
 from ucp.common.config import get_settings, platform_auth
 from ucp.common.db import connect
 from ucp.common.errors import ErrorCode, UCPError
+
+log = logging.getLogger(__name__)
 
 TOKEN_TTL = 300  # hard rule 11: JWT lives 5 minutes
 LINK_TTL = 600
@@ -38,6 +41,32 @@ def permissions(agent_id: str) -> list[str]:
                               (agent_id,)).fetchone()
     # hard rule 11: API key alone gives read_catalog; order scopes need a UserLink
     return ["read_catalog"] + (LINKED_SCOPES if linked else [])
+
+
+LOG_EVERY = 600  # seconds between two log lines for the same decoy and caller (ADR-012)
+
+
+def decoy_id(api_key: str | None) -> str | None:
+    """The honeytoken this key is, if it is one. Only asked after a real key was not found."""
+    with connect() as conn:
+        row = conn.execute("SELECT id FROM identity.honeytokens WHERE key_hash = %s", (_hash(api_key or ""),)).fetchone()
+    return str(row["id"]) if row else None
+
+
+def record_hit(honeytoken_id: str, source: str | None) -> None:
+    """Counts a decoy being used, and logs at most once per LOG_EVERY per caller. Never sees the key (hard rule 13)."""
+    with connect() as conn:
+        hit = conn.execute(
+            "INSERT INTO identity.honeytoken_hits (honeytoken_id, source) VALUES (%s, %s) "
+            "ON CONFLICT (honeytoken_id, source) DO UPDATE SET hit_count = identity.honeytoken_hits.hit_count + 1, "
+            "last_seen = now(), logged_at = CASE WHEN identity.honeytoken_hits.logged_at < now() - make_interval(secs => %s) "
+            "THEN now() ELSE identity.honeytoken_hits.logged_at END "
+            "RETURNING hit_count, logged_at = now() AS log_it",
+            (honeytoken_id, source or "unknown", LOG_EVERY)).fetchone()
+        planted = conn.execute("SELECT kind, planted_at FROM identity.honeytokens WHERE id = %s", (honeytoken_id,)).fetchone()
+    if hit["log_it"]:
+        log.warning("honeytoken used: kind=%s planted_at=%s source=%s hits=%s", planted["kind"], planted["planted_at"],
+                    source or "unknown", hit["hit_count"])
 
 
 def issue_token(api_key: str | None) -> dict:
