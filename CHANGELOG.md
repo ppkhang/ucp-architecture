@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-11: v1.2 phần C, ba lỗ hổng độ tin cậy
+
+- **Outbox dead-letter:** event liên tục thất bại không còn chặn hàng đợi mãi mãi. Sau 10 lần thất bại kéo dài ít nhất 5 phút, relay đặt event sang một bên (`dead_at`, log ERROR) và các event phía sau đi tiếp; các event đó đến Agent mà không có event bị đặt sang bên. `python -m ucp.tools.outbox dead|retry` để xem và xếp lại. Thêm cột `first_failed_at`, `dead_at` cho `trade.outbox` và `catalog.outbox`.
+- **Sàn trả 401 cho token UCP tưởng còn hạn** (bị thu hồi sớm, lệch đồng hồ): adapter hỏi identity một lần, identity làm mới token chỉ khi token đang lưu vẫn là token bị từ chối (hai request cùng lúc không làm mới hai lần), rồi lệnh gọi được lặp lại một lần với cùng Idempotency-Key. Lần 401 thứ hai là `UCP_LINK_EXPIRED` sau đúng một lần làm mới; refresh token hết hạn vẫn làm link `expired`. Trước đây link vẫn `active` và mọi lệnh gọi trả `UCP_LINK_EXPIRED` cho đến khi token tự hết hạn.
+- **Đơn bị sàn từ chối khi đặt hoặc đối soát:** dòng đơn vẫn bị xóa (checkout giữ `failure_code`, event `CheckoutCancelled` vẫn gửi), nhưng bảng mới `trade.order_refusals` ghi order id, khóa, mã lỗi và lời của sàn, kèm log WARNING. Worker không còn log "still reconciling" cho đơn bị từ chối. Agent vẫn chỉ thấy mã lỗi và câu chung; `GET /orders/{id}` của đơn đó vẫn 404. Trạng thái `refused` hoặc 410 kèm lý do sẽ đổi bảng trạng thái và API, cần Khang duyệt.
+- Không đổi UCP API, mã lỗi hay hợp đồng.
+
 ## 2026-12-11: v1.2 phần C, giới hạn tốc độ và quota bằng Redis
 
 - Gateway giới hạn theo từng Agent, đếm trong Redis (dùng chung cho mọi instance UCP). Mọi lời gọi đã xác thực tính vào cửa sổ một phút: quá 60 lần mỗi phút (`RATE_LIMIT_PER_MINUTE`) thì 429 `UCP_RATE_LIMITED`. Cửa sổ cố định, nên một đợt dồn qua ranh giới phút có thể lên tới gấp đôi giới hạn.
