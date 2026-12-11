@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-11: v1.2.1, honeytoken khóa API (ADR-012)
+
+- Khóa API mồi lưu dạng hash trong `identity.honeytokens`; trúng mồi trả y như khóa sai và ghi cảnh báo sau khi đã trả lời.
+- `identity.honeytoken_hits` đếm theo địa chỉ kết nối (không đọc X-Forwarded-For); log WARNING tối đa một dòng mỗi 10 phút cho mỗi cặp (mồi, địa chỉ), không bao giờ ghi khóa.
+- Công cụ `python -m ucp.tools.honeytoken new|hits`.
+- Chỉ đặt khóa mồi khi triển khai (bước 11). Không đổi UCP API, mã lỗi hay hợp đồng.
+
 ## 2026-12-11: Medusa: sàn thứ ba, duyệt, liên kết, mua, hủy và webhook (4a đến 4c)
 
 - Sàn thứ ba `medusa`, shop Medusa tự dựng (dự án riêng, cổng 9100), nối qua `ucp/adapters/medusa/`: tìm kiếm, liên kết tài khoản, checkout, đặt đơn, tra đơn theo khóa idempotency.

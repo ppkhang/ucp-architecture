@@ -32,3 +32,23 @@ CREATE TABLE IF NOT EXISTS identity.platform_tokens (
 ALTER TABLE identity.user_links DROP CONSTRAINT IF EXISTS user_links_status_check;
 ALTER TABLE identity.user_links ADD CONSTRAINT user_links_status_check
     CHECK (status IN ('pending', 'active', 'revoked', 'expired'));
+
+-- Honeytokens (ADR-012): decoy API keys that belong to no agent. Only the hash is stored, never the key.
+CREATE TABLE IF NOT EXISTS identity.honeytokens (
+    id         uuid PRIMARY KEY,
+    kind       text NOT NULL CHECK (kind IN ('api_key')),
+    planted_at text NOT NULL,
+    key_hash   text NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row per (decoy, caller address). logged_at paces the log line, so a scanner cannot flood it.
+CREATE TABLE IF NOT EXISTS identity.honeytoken_hits (
+    honeytoken_id uuid NOT NULL REFERENCES identity.honeytokens(id),
+    source        text NOT NULL,
+    first_seen    timestamptz NOT NULL DEFAULT now(),
+    last_seen     timestamptz NOT NULL DEFAULT now(),
+    logged_at     timestamptz NOT NULL DEFAULT now(),
+    hit_count     integer NOT NULL DEFAULT 1,
+    PRIMARY KEY (honeytoken_id, source)
+);
