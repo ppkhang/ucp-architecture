@@ -1,4 +1,5 @@
 """Adapter for the mock shop (mock_platform/). Maps its shapes to UCP's."""
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -33,12 +34,15 @@ class MockPlatformAdapter:
     platform_id = "mock"
     errors = ERRORS  # a shop with more error codes (statix) replaces this
     timeout = TIMEOUT
+    # Set once at startup (ucp/api/main.py). Called with a token the shop answered 401 to; returns a fresh one or None.
+    # The adapter itself keeps no token state and knows nothing of identity.
+    on_token_rejected: "Callable[[str, httpx.Client], str | None] | None" = None
 
     def __init__(self, http: httpx.Client, base_url: str):
         self.http, self.base = http, base_url.rstrip("/")
 
     def _call(self, method: str, path: str, *, token: str | None = None, json: Any = None,
-              params: dict[str, Any] | None = None, key: str | None = None) -> Any:
+              params: dict[str, Any] | None = None, key: str | None = None, _retried: bool = False) -> Any:
         headers = self._headers()
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -62,6 +66,9 @@ class MockPlatformAdapter:
         if r.status_code < 300:
             return r.json()
         if r.status_code == 401 and token:
+            fresh = None if _retried or not self.on_token_rejected else self.on_token_rejected(token, self.http)
+            if fresh:  # once, with the refreshed token; the same Idempotency-Key goes with it
+                return self._call(method, path, token=fresh, json=json, params=params, key=key, _retried=True)
             raise UCPError(ErrorCode.LINK_EXPIRED, "platform token no longer valid")
         code, message = self._error_of(r)
         raise UCPError(self.errors.get(code, ErrorCode.PLATFORM_UNAVAILABLE),

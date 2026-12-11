@@ -2,7 +2,9 @@
 import hashlib
 import logging
 import secrets
+import threading
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -180,17 +182,22 @@ def _select_link(agent_id: str, platform_id: str | None, link_id: str | None) ->
             "ORDER BY l.created_at DESC LIMIT 1", (agent_id, platform_id, platform_id, link_id, link_id)).fetchone()
 
 
-def _refresh(link_id: str, http: httpx.Client) -> None:
+def _refresh(link_id: str, http: httpx.Client, rejected: str | None = None) -> None:
     """Swap the refresh token for new tokens. The shop rotates the refresh token, so both are replaced (rule 12).
+
+    Normally only an expired access token is swapped. `rejected` is an access token the shop answered 401 to: it is
+    swapped too if it is still the stored one (if another request already refreshed, the stored one differs and
+    nothing is done).
 
     shortcut: the token row stays locked across the platform call so two requests cannot spend the same refresh
     token; the call has a short timeout. Move to a queue if refreshes get slow."""
     f, dead = Fernet(get_settings().token_key), False
     with connect() as conn:
-        row = conn.execute("SELECT t.refresh_token, t.expires_at <= now() AS expired, l.platform_id "
+        row = conn.execute("SELECT t.refresh_token, t.access_token, t.expires_at <= now() AS expired, l.platform_id "
                            "FROM identity.platform_tokens t JOIN identity.user_links l ON l.id = t.link_id "
                            "WHERE t.link_id = %s FOR UPDATE OF t", (link_id,)).fetchone()
-        if not row or not row["expired"]:
+        stale = row and (row["expired"] or (rejected is not None and _decrypt(row["access_token"]) == rejected))
+        if not stale:
             return  # gone, or another request refreshed while we waited for the lock
         refresh_token = _decrypt(row["refresh_token"])
         auth = platform_auth(row["platform_id"])
@@ -223,6 +230,38 @@ def _refresh(link_id: str, http: httpx.Client) -> None:
         raise UCPError(ErrorCode.LINK_EXPIRED, "the platform no longer accepts this link, link the account again")
 
 
+# Which link an access token belongs to, so a 401 on that token can be answered by refreshing the right link. In memory,
+# newest 4096 tokens; a token not in it (a restart in between) just gets the old LINK_EXPIRED answer.
+_seen: "OrderedDict[str, str]" = OrderedDict()
+_seen_lock = threading.Lock()
+
+
+def _remember(token: str, link_id: str) -> None:
+    with _seen_lock:
+        _seen[hashlib.sha256(token.encode()).hexdigest()] = link_id
+        while len(_seen) > 4096:
+            _seen.popitem(last=False)
+
+
+def renew_rejected(token: str, http: httpx.Client) -> str | None:
+    """The shop said 401 to an access token UCP thought was valid (revoked early, or clock skew). Refresh that link
+    once and hand back the new token, or None if there is nothing better to try. A dead refresh token raises
+    LINK_EXPIRED and expires the link, as any refresh does. A 401 means the shop did nothing, so the call may be
+    repeated (place_order and cancel_order keep their Idempotency-Key anyway)."""
+    with _seen_lock:
+        link_id = _seen.get(hashlib.sha256(token.encode()).hexdigest())
+    if not link_id:
+        return None
+    _refresh(link_id, http, rejected=token)
+    with connect() as conn:
+        row = conn.execute("SELECT access_token FROM identity.platform_tokens WHERE link_id = %s", (link_id,)).fetchone()
+    new = _decrypt(row["access_token"]) if row else None
+    if not new or new == token:
+        return None
+    _remember(new, link_id)
+    return new
+
+
 def get_link(agent_id: str, platform_id: str | None = None, link_id: str | None = None,
              http: httpx.Client | None = None) -> dict:
     """The agent's newest link (on the platform, or the given one) with a usable decrypted platform token.
@@ -241,8 +280,9 @@ def get_link(agent_id: str, platform_id: str | None = None, link_id: str | None 
         row = _select_link(agent_id, platform_id, str(row["id"]))
         if not row or row["token_expired"]:
             raise UCPError(ErrorCode.LINK_EXPIRED, "platform token expired")
-    return {"link_id": str(row["id"]), "platform_user": row["platform_user"],
-            "access_token": _decrypt(row["access_token"])}
+    token = _decrypt(row["access_token"])
+    _remember(token, str(row["id"]))
+    return {"link_id": str(row["id"]), "platform_user": row["platform_user"], "access_token": token}
 
 
 def unlink(agent_id: str, link_id: str) -> None:

@@ -64,7 +64,10 @@ def sync_orders(http: httpx.Client, min_age: int = 30) -> int:
                            o["platform_checkout_id"], resumed=True)
             done += 1
         except UCPError as e:
-            log.info("order %s still reconciling: %s", o["id"], e.code)
+            if e.code in service.REFUSED:  # the shop said no: service._place logged it and kept a refusal record
+                done += 1
+            else:
+                log.info("order %s still reconciling: %s", o["id"], e.code)
     active = ",".join(f"'{s}'" for s in ACTIVE)
     for o in _claim(f"NOT reconciling AND platform_order_id IS NOT NULL AND status IN ({active})", min_age):
         try:

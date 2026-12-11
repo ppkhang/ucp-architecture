@@ -11,6 +11,8 @@ from ucp.common.db import connect
 log = logging.getLogger("ucp.outbox")
 SCHEMAS = ("trade", "catalog")  # one outbox per context that emits events; table names below come from this list only
 HANDLERS: list[Callable[[dict[str, Any]], None]] = []  # consumers register here. They must dedupe on event["id"].
+MAX_ATTEMPTS = 10  # an event is set aside only after this many failures AND after failing for DEAD_AFTER seconds,
+DEAD_AFTER = 300  # so a short outage of a consumer never kills events
 
 
 def emit(conn: Any, schema: str, type_: str, agent_id: Any, payload: dict[str, Any]) -> None:
@@ -21,12 +23,13 @@ def emit(conn: Any, schema: str, type_: str, agent_id: Any, payload: dict[str, A
 
 
 def relay(batch: int = 50) -> int:
-    """Deliver pending events in order. A failing consumer leaves the event pending and counts an attempt.
+    """Deliver pending events in order. A failing consumer leaves the event pending and counts an attempt, and the
+    events behind it wait. After MAX_ATTEMPTS failures spread over at least DEAD_AFTER seconds the event is set aside
+    (`dead_at`, an ERROR in the log) and the ones behind it go on: a poison event must not stop every agent's news.
+    Those later events then arrive without the dead one. `python -m ucp.tools.outbox dead|retry` lists and retries.
 
     One relay per schema at a time, so a second instance cannot deliver later events ahead of earlier ones.
-
-    shortcut: handlers run inside the claiming transaction, so they must be fast and local; a poison event blocks
-    its queue (the only consumer is a local insert), add a dead-letter after N attempts when one can fail for good."""
+    Handlers get only the event, never this connection, so a failing handler cannot break the claiming transaction."""
     if not HANDLERS:
         return 0  # nobody is listening yet: keep the events so a consumer added later still gets them
     delivered = 0
@@ -36,7 +39,7 @@ def relay(batch: int = 50) -> int:
                                 (f"outbox.{schema}",)).fetchone()["ok"]:
                 continue  # another instance is relaying
             rows = conn.execute(f"SELECT id, type, agent_id, payload, created_at FROM {schema}.outbox "
-                                "WHERE delivered_at IS NULL ORDER BY seq LIMIT %s FOR UPDATE SKIP LOCKED",
+                                "WHERE delivered_at IS NULL AND dead_at IS NULL ORDER BY seq LIMIT %s FOR UPDATE SKIP LOCKED",
                                 (batch,)).fetchall()
             for r in rows:
                 event = {"id": str(r["id"]), "type": r["type"], "agent_id": str(r["agent_id"]),
@@ -46,7 +49,15 @@ def relay(batch: int = 50) -> int:
                         handler(event)
                 except Exception:
                     log.exception("outbox consumer failed for %s", r["id"])
-                    conn.execute(f"UPDATE {schema}.outbox SET attempts = attempts + 1 WHERE id = %s", (r["id"],))
+                    dead = conn.execute(
+                        f"UPDATE {schema}.outbox SET attempts = attempts + 1, first_failed_at = coalesce(first_failed_at, now()), "
+                        "dead_at = CASE WHEN attempts + 1 >= %s AND coalesce(first_failed_at, now()) <= now() - make_interval(secs => %s) "
+                        "THEN now() END WHERE id = %s RETURNING dead_at, attempts",
+                        (MAX_ATTEMPTS, DEAD_AFTER, r["id"])).fetchone()
+                    if dead["dead_at"]:
+                        log.error("outbox event set aside after %s failed attempts: id=%s type=%s agent=%s schema=%s",
+                                  dead["attempts"], r["id"], r["type"], r["agent_id"], schema)
+                        continue  # the events behind it go on
                     break  # keep the order: later events wait behind this one
                 conn.execute(f"UPDATE {schema}.outbox SET delivered_at = now() WHERE id = %s", (r["id"],))
                 delivered += 1

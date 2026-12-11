@@ -5,6 +5,7 @@ what the user agreed to, and a cache of the platform's order status."""
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 import uuid
@@ -41,6 +42,8 @@ REFUSED = {ErrorCode.INSUFFICIENT_STOCK, ErrorCode.CHECKOUT_EXPIRED, ErrorCode.N
 EVENT_OF = {"placed": "OrderPlaced", "cancelled": "OrderCancelled"}  # other moves are OrderStatusChanged
 CONFIRM_LOGIN_TTL = 600
 WEBHOOK_TOLERANCE = 300
+
+log = logging.getLogger(__name__)
 
 
 class ItemIn(BaseModel):
@@ -506,6 +509,13 @@ def _place(adapter: Any, token: str, order: dict, platform_checkout_id: str, res
                 gone = conn.execute("DELETE FROM trade.orders WHERE id = %s RETURNING checkout_id, agent_id, platform_id",
                                     (order["id"],)).fetchone()
                 if gone:
+                    conn.execute("INSERT INTO trade.order_refusals (order_id, checkout_id, agent_id, platform_id, "
+                                 "idempotency_key, code, message) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                                 "ON CONFLICT DO NOTHING",
+                                 (order["id"], gone["checkout_id"], gone["agent_id"], gone["platform_id"],
+                                  order["idempotency_key"], e.code.value, e.message))
+                    log.warning("platform %s refused order %s (checkout %s): %s %s", gone["platform_id"], order["id"],
+                                gone["checkout_id"], e.code.value, e.message)
                     conn.execute("UPDATE trade.checkouts SET status = 'failed', failure_code = %s, expires_at = now() "
                                  "WHERE id = %s", (e.code.value, gone["checkout_id"]))
                     outbox.emit(conn, "trade", "CheckoutCancelled", gone["agent_id"],
