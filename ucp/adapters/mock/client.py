@@ -39,7 +39,7 @@ class MockPlatformAdapter:
 
     def _call(self, method: str, path: str, *, token: str | None = None, json: Any = None,
               params: dict[str, Any] | None = None, key: str | None = None) -> Any:
-        headers = {}
+        headers = self._headers()
         if token:
             headers["Authorization"] = f"Bearer {token}"
         if key:
@@ -63,12 +63,20 @@ class MockPlatformAdapter:
             return r.json()
         if r.status_code == 401 and token:
             raise UCPError(ErrorCode.LINK_EXPIRED, "platform token no longer valid")
+        code, message = self._error_of(r)
+        raise UCPError(self.errors.get(code, ErrorCode.PLATFORM_UNAVAILABLE),
+                       message or f"platform answered {r.status_code}")
+
+    def _headers(self) -> dict[str, str]:
+        return {}
+
+    def _error_of(self, r: httpx.Response) -> tuple[str | None, str | None]:
+        """The platform's own error code and message from a failed answer."""
         try:
             err = r.json()["error"]
         except (ValueError, KeyError, TypeError):
             err = {}
-        raise UCPError(self.errors.get(err.get("code"), ErrorCode.PLATFORM_UNAVAILABLE),
-                       err.get("message") or f"platform answered {r.status_code}")
+        return err.get("code"), err.get("message")
 
     def capabilities(self) -> dict[str, Any]:
         return self._call("GET", "/capabilities")
