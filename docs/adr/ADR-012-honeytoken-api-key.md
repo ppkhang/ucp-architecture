@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | Proposed (v1.2.1) |
+| **Status** | Accepted (v1.2.1, 11/12/2026) |
 | **Date** | 11/12/2026 |
 | **Author** | Phạm Phú Khang (23520706) |
 
@@ -64,8 +64,8 @@ Khóa mồi trả đúng như khóa sai (cùng body, cùng status); sinh cảnh 
 - Cảnh báo hiện chỉ là bảng và log: phải có người nhìn. Gửi tin (Telegram, email) cần Khang tự cấu hình, ngoài phạm vi ADR này.
 - Thêm hai bảng ở schema `identity`. Không đổi hành vi hiện có.
 
-## Câu hỏi mở (cần Khang quyết)
+## Quyết định của Khang (11/12/2026)
 
-1. **Cảnh báo đi đâu?** Đề xuất bản đầu: bảng `honeytoken_hits` và log, xem bằng công cụ dòng lệnh. Gửi Telegram hoặc email để sau, khi có người đọc và chỗ chạy thật.
-2. **Đặt khóa mồi ở đâu, và khi nào?** Chưa có triển khai công khai thì chưa có ai để bẫy. Đề xuất: xây ngay (nhỏ, có kiểm thử), nhưng chỉ đặt khóa mồi khi triển khai (bước 11): ví dụ trong một bản sao lưu `.env` hay dump cơ sở dữ liệu trên VPS. Không đặt trong repo công khai.
-3. **Thêm mồi nào kế tiếp?** Đề xuất: chưa thêm. Token OAuth mồi chỉ có nghĩa khi có chỗ theo dõi; đường dẫn mồi chỉ sau khi triển khai.
+1. Cảnh báo bản đầu chỉ là bảng `honeytoken_hits` và log; gửi Telegram hoặc email để sau.
+2. Xây ngay, nhưng chỉ đặt khóa mồi khi triển khai (bước 11), ví dụ trong bản sao lưu `.env` hay dump trên VPS. Không đặt trong repo công khai.
+3. Chưa thêm mồi nào khác.
