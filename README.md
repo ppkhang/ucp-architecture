@@ -7,7 +7,7 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-1f2937?logo=postgresql&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-server-1f2937)
 
-[UCP là gì?](#ucp-là-gì) · [Hiện thực v1.1](#hiện-thực-v11-đang-xây) · [Sàn thử nghiệm STATIX](#sàn-thử-nghiệm-statix) · [ADR](docs/adr/) · [API spec](specs/openapi.yaml)
+[UCP là gì?](#ucp-là-gì) · [Hiện thực v1.1](#hiện-thực-v11-đang-xây) · [Luồng hoạt động](#luồng-hoạt-động) · [Sàn thử nghiệm STATIX](#sàn-thử-nghiệm-statix) · [ADR](docs/adr/) · [API spec](specs/openapi.yaml)
 
 **Đồ Án 2** — HK2 2025-2026 — Khoa Công nghệ Phần mềm, UIT - VNU
 
@@ -79,6 +79,7 @@ Sau bước 10 đã thêm (xem [`CHANGELOG.md`](CHANGELOG.md)):
 - **Khóa API mồi (ADR-012, v1.2.1):** khóa mồi lưu dạng hash, trúng mồi trả y như khóa sai và ghi cảnh báo (bảng `identity.honeytoken_hits`, một dòng log có giới hạn tần suất). Tạo và xem bằng `python -m ucp.tools.honeytoken new --planted-at "<nơi đặt>"` và `hits`. Chỉ đặt khóa mồi khi deploy.
 
 - **Giới hạn tốc độ và quota (v1.2 phần C):** mỗi Agent tối đa 60 lời gọi mỗi phút (`RATE_LIMIT_PER_MINUTE`, 429 `UCP_RATE_LIMITED`) và 1000 `POST /v1/intent` mỗi ngày UTC (`DAILY_INTENT_QUOTA`, 429 `UCP_QUOTA_EXCEEDED`), đếm trong Redis, kèm header `Retry-After`. **Cần Redis** (`REDIS_URL`) để chạy UCP và test. Redis ngừng thì lời gọi đọc dùng bộ đếm trong tiến trình, còn `POST /v1/intent` bị từ chối 503.
+- **Độ tin cậy bổ sung:** outbox có dead-letter (`python -m ucp.tools.outbox dead` và `retry`), token sàn bị từ chối 401 thì làm mới một lần rồi gọi lại, đơn bị sàn từ chối khi đối soát để lại dấu vết ở `trade.order_refusals`. Chi tiết ở mục [Luồng hoạt động](#luồng-hoạt-động).
 
 Chạy thử:
 
@@ -92,8 +93,10 @@ curl localhost:8000/health
 # giao diện shop giả (chỉ dùng trên máy, /_admin chưa có xác thực): http://localhost:9000  (thêm ?view=testing để hiện nút kiểm thử)
 
 pip install -e ".[dev]"
-pytest   # cần Postgres chạy (docker compose up -d postgres)
+pytest   # cần Postgres và Redis cùng chạy (docker compose up -d postgres redis)
 ```
+
+**Chạy và kiểm thử:** test cần cả Postgres lẫn Redis. Redis db 15 là của test và bị xóa sạch mỗi lần chạy, đừng trỏ `REDIS_URL` vào db bạn cần giữ. Chạy một tiến trình `pytest` một lúc, vì các test dùng chung Postgres và Redis đó.
 
 Compose không khởi động nếu thiếu `JWT_SECRET` hoặc `TOKEN_KEY`: hai khóa này không có giá trị mặc định công khai nữa. Chạy ngoài compose mà không đặt thì mỗi lần khởi động tự sinh khóa mới, nên token và tài khoản đã liên kết mất hiệu lực sau mỗi lần chạy lại. Luồng liên kết tài khoản chưa chạy được bên trong compose (api cần tách địa chỉ nội bộ và địa chỉ công khai của sàn giả); toàn bộ luồng mua hàng đã chạy đủ bằng `pytest` và uvicorn.
 
@@ -164,6 +167,387 @@ claude mcp add ucp --env UCP_API_KEY=<khóa> -- D:\VSCode\UCP\.venv\Scripts\pyth
 4. Demo xong thì tắt tunnel. Server giữ đăng nhập trong bộ nhớ: khởi động lại thì phải thêm connector lại.
 
 Cấu trúc: `ucp/` (API, adapter của từng sàn ở `ucp/adapters/`), `mock_platform/` (sàn giả), `mcp_server/` (MCP), `specs/openapi.yaml` (hợp đồng API), `deploy/` (compose), `tests/`.
+
+## Luồng hoạt động
+
+Mô tả những gì code đang làm (không phải thiết kế v1.0). Chỗ nào code khác tài liệu thì ghi "(code)". Quy tắc gốc ở [`AGENTS.md`](AGENTS.md) mục 3 và [ADR-006 đến ADR-012](docs/adr/).
+
+### 1. Các lớp và module
+
+Một tiến trình FastAPI (modular monolith). Mỗi context có schema Postgres riêng, không join chéo schema. Module nói chuyện qua hàm service hoặc event.
+
+```mermaid
+flowchart LR
+    Agent["AI Agent"] --> MCP["MCP server"]
+    MCP -->|"HTTP /v1"| GW
+    subgraph UCP["UCP api"]
+        GW["Gateway: JWT, rate limit, quota"]
+        ID["identity"]
+        CA["catalog"]
+        TR["trade"]
+        NO["notification"]
+        WK["workers: expiry, order sync, drop watcher, relay"]
+    end
+    GW --> ID
+    GW --> CA
+    GW --> TR
+    GW --> NO
+    GW -.-> RD[("Redis: bộ đếm")]
+    ID --> PG[("PostgreSQL: schema identity, catalog, trade, notification")]
+    TR --> PG
+    CA --> PG
+    NO --> PG
+    TR -->|"outbox"| NO
+    CA -->|"outbox"| NO
+    WK --> TR
+    WK --> CA
+    TR --> AD["adapters: mỗi sàn một timeout và breaker"]
+    CA --> AD
+    ID --> SH
+    AD --> SH["Sàn: mock, statix, medusa"]
+    SH -->|"webhook có chữ ký"| TR
+```
+
+- Schema thật trong code là `identity`, `catalog`, `trade`, `notification`. Module `payment` chưa có (code): UCP chỉ lưu `payment_status` và `refund_ref` trong `trade.orders`.
+- `outbox` có ở hai schema (`trade`, `catalog`). Relay đưa event sang `notification.record` trong cùng tiến trình, chưa có RabbitMQ.
+- Worker chạy trong tiến trình api khi `WORKERS_INTERVAL_SECONDS` lớn hơn 0. Thứ tự mỗi vòng: expiry, order sync, drop watcher, outbox relay. Một worker lỗi không chặn worker khác.
+- Mỗi sàn có timeout 3 giây, connection pool và circuit breaker riêng: 5 lỗi liên tiếp thì từ chối nhanh 15 giây, sau đó cho một request thử. Chỉ lỗi kết nối, timeout và 5xx được tính. Trạng thái breaker nằm trong từng tiến trình (code).
+
+### 2. Xác thực và gateway
+
+API key đổi lấy JWT sống 5 phút. Mỗi lời gọi kiểm tra lại agent trong Postgres và đếm giới hạn trong Redis.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant G as UCP api
+    participant D as Postgres
+    A->>G: POST /v1/auth/token kèm X-API-Key
+    G->>D: tìm agent theo hash của khóa
+    alt khóa đúng và agent active
+        G-->>A: JWT 5 phút và danh sách quyền
+    else khóa sai
+        G-->>A: 401 UCP_UNAUTHORIZED
+    else khóa mồi honeytoken
+        G-->>A: 401 UCP_UNAUTHORIZED giống khóa sai
+        G->>D: ghi lần trúng mồi sau khi đã trả lời
+    end
+```
+
+```mermaid
+flowchart TD
+    Call["Lời gọi có Bearer JWT"] --> J{"JWT hợp lệ và agent active"}
+    J -->|"không"| E1["401 hoặc UCP_SESSION_EXPIRED hoặc UCP_AGENT_SUSPENDED"]
+    J -->|"có"| R{"Đếm 60 mỗi phút"}
+    R -->|"vượt"| E2["429 UCP_RATE_LIMITED kèm Retry-After"]
+    R -->|"ổn"| I{"Là POST /v1/intent"}
+    I -->|"không"| OK["xử lý lời gọi đọc"]
+    I -->|"có"| Q{"Redis còn sống"}
+    Q -->|"không"| E3["503 UCP_PLATFORM_UNAVAILABLE"]
+    Q -->|"có"| Q2{"Đếm 1000 mỗi ngày UTC"}
+    Q2 -->|"vượt"| E4["429 UCP_QUOTA_EXCEEDED kèm Retry-After"]
+    Q2 -->|"ổn"| K["kiểm tra Idempotency-Key rồi chạy intent"]
+```
+
+- API key chỉ cho `read_catalog`. Có UserLink đang `active` thì thêm `view_order`, `create_order`, `cancel_order`.
+- Token của trang xác nhận (có claim `purpose`) dùng chung khóa ký nhưng bị từ chối như phiên agent.
+- Redis ngừng: lời gọi đọc dùng bộ đếm trong tiến trình (mỗi instance đếm riêng), `POST /v1/intent` bị từ chối 503 vì ghi tiền không được chạy khi không có bộ đếm chung. Sau một lỗi Redis, UCP bỏ qua Redis 5 giây thay vì chờ timeout từng request.
+- Header `Retry-After` lấy từ `details.retry_after` của lỗi: tới hết phút, tới hết ngày UTC, hoặc 5 giây khi Redis ngừng.
+- Khóa mồi (ADR-012): chỉ tra sau khi khóa thật không khớp. Câu trả lời giống hệt khóa sai; ghi nhận (bảng `identity.honeytoken_hits`, tối đa một dòng log mỗi 10 phút cho mỗi mồi và nguồn) chạy sau khi đã trả lời. Nguồn là địa chỉ kết nối, không tin `X-Forwarded-For`.
+
+### 3. Liên kết tài khoản (OAuth với sàn)
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant G as UCP api
+    participant U as User
+    participant S as Sàn
+    A->>G: POST links với platform_id
+    G-->>A: auth_url có state một lần dùng
+    A->>U: đưa auth_url
+    U->>S: đăng nhập và đồng ý tại sàn
+    S-->>U: chuyển về /oauth/callback kèm code và state
+    U->>G: GET /oauth/callback
+    G->>S: đổi code lấy access và refresh token
+    G->>S: GET me lấy id người dùng
+    G->>G: mã hóa token lưu riêng với UserLink
+    G-->>U: trang đã liên kết
+```
+
+1. State bắt đầu bằng `l_` (liên kết) hoặc `c_` (trang xác nhận). Callback dùng tiền tố để chọn identity hay trade. State dùng một lần, link `pending` sống 10 phút.
+2. Token sàn mã hóa bằng Fernet (`TOKEN_KEY`) và nằm ở `identity.platform_tokens`, tách khỏi `identity.user_links`. Không bao giờ trả ra hay ghi log.
+3. Gọi sàn bằng access token sắp hết hạn thì UCP làm mới trước: đổi refresh token lấy cặp mới, thay cả hai (sàn xoay refresh token). Dòng token bị khóa suốt lúc gọi để hai request không cùng dùng một refresh token.
+4. Sàn trả 401 cho token mà UCP tưởng còn hạn: adapter hỏi identity (`renew_rejected`) làm mới đúng link một lần rồi gọi lại với cùng Idempotency-Key. Chỉ token UCP đã thấy trong bộ nhớ (4096 token gần nhất) mới làm mới được; sau khi khởi động lại thì trả `UCP_LINK_EXPIRED` như cũ.
+5. Refresh token chết (`INVALID_GRANT`): link thành `expired`, trả `UCP_LINK_EXPIRED`, user liên kết lại. `INVALID_CLIENT` là lỗi cấu hình của UCP, trả 500, không đụng vào link.
+6. `TOKEN_KEY` đổi hoặc mất thì token không giải mã được: `UCP_LINK_EXPIRED` nhưng link không bị đánh dấu hết hạn, khôi phục khóa là mọi link dùng lại được.
+7. Hủy liên kết (`DELETE .../links/{id}`) xóa token ngay; lời gọi tiếp theo của agent bị từ chối `UCP_NO_USER_LINK`.
+
+### 4. Tìm kiếm, sản phẩm và đợt bán
+
+```mermaid
+flowchart TD
+    Q["GET /v1/products?platform_id=a,b"] --> N{"Mấy sàn"}
+    N -->|"một"| S1["hỏi một sàn, lỗi của sàn là câu trả lời"]
+    N -->|"2 đến 5"| P["hỏi song song, mỗi sàn timeout và breaker riêng"]
+    P --> F{"Sàn nào không trả lời"}
+    F -->|"một vài sàn"| PT["gộp kết quả, partial là true"]
+    F -->|"không sàn nào"| ER["lỗi UCP_PLATFORM_UNAVAILABLE"]
+    F -->|"không sàn nào lỗi"| AL["gộp kết quả, partial là false"]
+    S1 --> L["lọc category và max_price, rồi phân trang"]
+    PT --> L
+    AL --> L
+```
+
+- Tìm kiếm luôn hỏi sàn trực tiếp; chưa có cache (code). Chi tiết, giá và tồn kho (`/v1/products/{id}`, `/price`, `/stock`) chỉ một sàn mỗi lần. Tồn kho chỉ để hiển thị, sàn quyết định lúc checkout.
+- Một lỗi khác `UCP_PLATFORM_UNAVAILABLE` ở một sàn (ví dụ sàn không tồn tại) làm cả lời gọi lỗi, không thành `partial`.
+- `availability_type`: `in_stock`, `partial`, `out_of_stock`, hoặc `upcoming` khi sản phẩm là đợt bán chưa mở. Trạng thái đợt bán luôn là của sàn (`scheduled` thành `upcoming`, `public` thành `open`...), không tính theo đồng hồ của UCP.
+
+### 5. Checkout đến đơn hàng (UC-02)
+
+Luồng chính. Phần 1: tạo đề xuất và user đồng ý.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant T as Trade
+    participant S as Sàn
+    participant U as User
+    A->>T: intent create_checkout kèm Idempotency-Key
+    T->>T: kiểm tra UserLink và giới hạn BR-26
+    T->>S: createCheckout, sàn giữ hàng nếu hỗ trợ
+    S-->>T: tổng tiền cuối và hạn giữ
+    T->>T: lưu proposal, proposal_hash, expires_at
+    T-->>A: proposal, confirm_url, expires_at
+    A->>U: đưa confirm_url
+    U->>T: GET /v1/confirm/id
+    T-->>U: chuyển sang đăng nhập tại sàn, state c_
+    U->>S: đăng nhập bằng tài khoản sàn
+    S-->>U: về /oauth/callback
+    U->>T: callback
+    T-->>U: trang hiện snapshot đã lưu và nút đồng ý
+```
+
+1. `expires_at` là giá trị nhỏ hơn của TTL checkout (30 phút) và hạn giữ hàng của sàn. Sàn không giữ hàng (Medusa) thì `proposal.stock_guaranteed` là `false` và trang ghi "Stock is not guaranteed by the shop".
+2. BR-26: tối đa 3 checkout đang mở cho mỗi tài khoản sàn, tính chung mọi agent (khóa advisory theo tài khoản để hai agent không cùng lấy chỗ cuối). Ba checkout liên tiếp hết hạn thì bị chặn 10 phút. Cả hai trả `UCP_QUOTA_EXCEEDED`.
+3. Trang xác nhận chỉ hiện snapshot UCP đã lưu (đã escape), không bao giờ hiện thứ Agent gửi. Callback phải đăng nhập ra đúng tài khoản sàn đã liên kết, nếu không `UCP_FORBIDDEN`. Token sàn của lần đăng nhập này bị bỏ, chỉ lấy danh tính.
+4. Trang ký một token 10 phút gồm checkout, user, `proposal_hash` và `purpose`. Token `confirm` không bao giờ dùng được cho việc hủy và ngược lại.
+5. (code) Trang xác nhận của UCP không có bước chọn địa chỉ như `AGENTS.md` mục 3 nói. STATIX và Medusa dùng địa chỉ mặc định của user ở sàn.
+
+Phần 2: bấm đồng ý, đặt đơn, thanh toán.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant T as Trade
+    participant S as Sàn
+    participant A as Agent
+    U->>T: POST /v1/confirm, bấm đồng ý
+    T->>T: ghi xác nhận gắn với hash và user
+    T->>S: getQuote kiểm tra giá
+    T->>T: dùng hết xác nhận và tạo dòng order trong một giao dịch
+    T->>S: placeOrder với khóa của UCP
+    S-->>T: order pending_payment và payment_url
+    T-->>U: chuyển sang trang thanh toán của sàn
+    U->>S: trả tiền
+    S->>T: webhook order.paid có chữ ký
+    T->>T: pending_payment sang placed, ghi outbox OrderPlaced
+    A->>T: confirm_order kèm Idempotency-Key
+    T-->>A: trả lại order đã có và payment_url
+```
+
+6. Bấm đồng ý chạy đúng `confirm_order` như intent của Agent (ADR-007, sửa đổi 25/11/2026), với khóa riêng `page-<checkout_id>`. Khóa chuyển sang sàn có tiền tố agent (`agent_id:khóa`) vì khóa của sàn là toàn cục.
+7. Thứ tự kiểm tra: UserLink còn sống, giá. Giá sàn báo cao hơn proposal thì `UCP_PRICE_CHANGED` và xác nhận chưa bị dùng; giá thấp hơn hoặc bằng thì đặt tiếp.
+8. Xác nhận bị tiêu thụ bằng một câu `UPDATE` điều kiện: đã xác nhận, chưa dùng, `confirmed_hash = proposal_hash`, `confirmed_user = platform_user`, checkout còn `open` và chưa hết hạn. Không khớp thì `UCP_CONFIRMATION_REQUIRED`. Một xác nhận dùng được đúng một lần.
+9. Agent gọi `confirm_order` sau khi trang đã đặt thì nhận lại đơn đó (không đặt lần hai). Trang bị lần bấm thứ hai hay agent đến trước cũng vậy. MCP `confirm_order` với `wait_for_user=true` thử lại mỗi 5 giây tới 50 giây trong lúc user chưa bấm.
+10. Mất webhook: OrderSyncWorker hỏi lại sàn (`getOrder`) cho đơn đang hoạt động sau tối thiểu 30 giây kể từ lần chạm gần nhất, rồi áp trạng thái qua cùng hàm `apply_status` như webhook.
+11. Webhook: kiểm chữ ký HMAC trên byte thô, timestamp lệch quá 5 phút bị từ chối, event ID trùng thì bỏ (`trade.platform_events`). Webhook đến trước khi UCP kịp ghi `platform_order_id` thì không ghi nhận, sàn gửi lại hoặc worker bắt kịp.
+12. Trạng thái đơn chỉ đổi theo bảng chuyển trạng thái (xem mục 9). Nếu cache bỏ lỡ vài bước, UCP đi theo đường ngắn nhất và sinh event cho từng bước.
+
+Đường timeout khi đặt đơn (luật cứng 5: không gửi lại mù quáng):
+
+```mermaid
+flowchart TD
+    P["placeOrder với khóa"] --> R{"Kết quả"}
+    R -->|"có đơn"| OK["lưu platform_order_id, reconciling là false"]
+    R -->|"timeout"| G["getOrder theo khóa idempotency"]
+    G -->|"có đơn"| OK
+    G -->|"chưa có"| W["đơn giữ reconciling"]
+    W --> SW["OrderSyncWorker sau 30 giây"]
+    SW --> G2["getOrder theo khóa rồi mới đặt lại cùng khóa"]
+    G2 --> R
+    R -->|"sàn từ chối hết hàng hết hạn không tìm thấy hoặc yêu cầu sai"| D["xóa dòng order, ghi trade.order_refusals"]
+    D --> F["checkout thành failed, phát CheckoutCancelled"]
+```
+
+- Chỉ bốn mã được coi là sàn từ chối hẳn: `UCP_INSUFFICIENT_STOCK`, `UCP_CHECKOUT_EXPIRED`, `UCP_NOT_FOUND`, `UCP_BAD_REQUEST`. Lỗi khác (sàn không trả lời, breaker mở) giữ đơn ở `reconciling` để thử lại.
+- Dòng order bị xóa nhưng `trade.order_refusals` giữ vết: khóa, mã lỗi và lời của sàn. Checkout giữ `failure_code`, và các lệnh sau trả đúng lý do đó thay vì "hết hạn".
+- Đơn `reconciling` bị `cancel_order` từ chối (`UCP_BAD_REQUEST`, thử lại sau); trang xác nhận khi đó dặn user đừng mua lại.
+
+### 6. Hủy đơn (UC-03)
+
+```mermaid
+flowchart TD
+    C["intent cancel_order"] --> L["UserLink còn sống"]
+    L --> G["getOrder trực tiếp từ sàn, không tin cache"]
+    G --> X{"Trạng thái ở sàn"}
+    X -->|"đã cancelled"| DN["cập nhật cache, trả kết quả"]
+    X -->|"pending_payment và chưa trả"| UP["cancelOrder only_if_unpaid"]
+    X -->|"đã hoặc đang trả"| NC["cần xác nhận của user"]
+    UP -->|"sàn hủy xong và báo user"| DN2["confirmed_by_user là false"]
+    UP -->|"sàn báo đã trả"| NC
+    NC --> RQ["tạo cancel_request, UCP_CONFIRMATION_REQUIRED kèm confirm_url"]
+    RQ --> AG["user đăng nhập, xem snapshot, đồng ý"]
+    AG --> CX["cancelOrder với khóa của UCP"]
+    CX -->|"thành công"| DN3["cancelled, refund_ref nếu đã trả"]
+    CX -->|"sàn từ chối"| CN["UCP_CANNOT_CANCEL"]
+```
+
+| | Đơn chưa trả tiền | Đơn đã hoặc đang trả tiền |
+|---|---|---|
+| Điều kiện | `pending_payment` và thanh toán `pending` hoặc `failed`, đọc trực tiếp từ sàn | mọi trường hợp khác còn hủy được |
+| Cần user bấm | Không (ngoại lệ ADR-007) | Có, qua trang xác nhận |
+| Sàn làm gì | Kiểm tra "chưa trả" và hủy trong một bước, rồi báo user | Hủy, hoàn tiền, trả `refund_ref` |
+| Kết quả cho Agent | `confirmed_by_user: false` | `refund_ref` và `order_url` |
+
+- Không từ chối dựa trên cache vì cache có thể cũ; chỉ sàn nói không. Sàn từ chối thì cancel request ghi `outcome = refused` và lần sau Agent nhận ngay `UCP_CANNOT_CANCEL`, không bắt user đồng ý lại.
+- Cancel request sống 30 phút, snapshot gồm đơn, tên hàng và tổng tiền, không hiện `reason` của Agent. Xác nhận gắn với snapshot hash và user, và chỉ dùng một lần với một khóa; mất phản hồi thì thử lại cùng khóa đó.
+- Hủy mà sàn trả timeout: UCP hỏi `getOrder`, thấy `cancelled` thì coi như xong, nếu chưa chắc thì báo lỗi để thử lại cùng khóa.
+- Hoàn tiền: UCP chỉ lưu `refund_ref` (code: adapter chưa có `getRefund`), không thực hiện hoàn tiền (ADR-008).
+
+### 7. Idempotency, outbox, expiry và event
+
+```mermaid
+flowchart TD
+    I["POST /v1/intent kèm Idempotency-Key"] --> K{"Khóa đã có cho agent này"}
+    K -->|"chưa có"| RUN["chèn dòng, chạy intent, lưu kết quả"]
+    K -->|"có, body khác"| CF["UCP_IDEMPOTENCY_CONFLICT"]
+    K -->|"có, đang chạy"| CF2["UCP_IDEMPOTENCY_CONFLICT"]
+    K -->|"có, đã xong"| RP["trả lại kết quả đã lưu"]
+    RUN -->|"lỗi"| FR["xóa khóa để agent thử lại"]
+```
+
+- Khóa là duy nhất theo từng agent, nhớ 24 giờ; một request treo (crash) quá 2 phút thì bị quên. Chỉ kết quả thành công được lưu: lỗi giải phóng khóa, và thử lại an toàn vì việc đặt đơn idempotent ở sàn qua khóa được chuyển tiếp.
+
+```mermaid
+sequenceDiagram
+    participant T as Trade hoặc Catalog
+    participant O as outbox
+    participant R as Relay
+    participant N as notification
+    T->>O: ghi event cùng giao dịch với thay đổi trạng thái
+    R->>O: lấy event chưa giao theo seq
+    R->>N: gọi handler trong tiến trình
+    N->>N: ghi notification.events theo agent, dedupe theo event id
+    R->>O: đánh dấu đã giao
+```
+
+- Relay giữ thứ tự theo `seq`, mỗi schema một relay tại một thời điểm (khóa advisory). Handler lỗi thì tăng `attempts` và các event sau chờ.
+- Dead-letter: sau 10 lần lỗi trải trên ít nhất 5 phút, event bị đặt riêng (`dead_at`, log ERROR) và các event sau đi tiếp, nên một event hỏng không chặn tin của mọi agent. Xem và thử lại: `python -m ucp.tools.outbox dead` và `python -m ucp.tools.outbox retry <schema> <event_id>`.
+- ExpiryWorker đọc `expires_at` trong schema `trade`, không dùng broker nên vẫn chạy khi broker hỏng. Nó đánh dấu `expired` các checkout `open` hoặc `updating` quá hạn (lô 100, `SKIP LOCKED`), ghi `CheckoutExpired`, rồi nhả giữ hàng nếu còn sống (cố gắng hết sức, không được thì tự hết hạn ở sàn).
+- Event cho agent: `GET /v1/events?after=<seq>` phát lại, `GET /v1/events/stream` là SSE. Mỗi agent có `seq` riêng tăng dần. Stream mới chỉ gửi event mới; `Last-Event-ID` nối lại sau seq đó; stream đóng sau 300 giây để client nối lại; heartbeat 15 giây. Quyền được kiểm lại ở mỗi lần poll, rút liên kết thì event đơn hàng bị ẩn.
+- (code) Stream đọc log bằng polling mỗi 1 giây thay vì fanout theo từng instance trong addendum C5, nên mọi instance đều thấy mọi event mà không cần broker.
+- Event hiện có: `OrderPlaced`, `OrderCancelled`, `OrderStatusChanged`, `PaymentFailed`, `CheckoutExpired`, `CheckoutCancelled`, `CheckoutExtended`, `ShippingMethodSelected`, và `DropOpened`, `DropSoldOut`, `DropClosed`, `DropRescheduled`.
+
+### 8. Đợt bán (drop)
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant C as Catalog
+    participant W as DropWatcher
+    participant S as Sàn
+    participant N as notification
+    A->>C: intent watch_drop chỉ cần read_catalog
+    C->>S: getProduct kiểm tra là đợt bán
+    C->>C: lưu catalog.drop_watches và next_check_at
+    W->>C: đến hạn thì nhận các watch của sản phẩm
+    W->>S: một lần getProduct cho mỗi sản phẩm mỗi vòng
+    W->>C: đổi trạng thái thì ghi Drop vào catalog.outbox
+    C->>N: relay đưa event vào nhật ký
+    A->>N: GET /v1/events?after
+```
+
+- Mỗi agent theo dõi tối đa 20 đợt. Mọi người theo dõi cùng một sản phẩm dùng chung lịch, nên số lần hỏi sàn tính theo sản phẩm chứ không theo agent.
+- Nhịp hỏi: 5 phút khi còn xa, 15 giây trong 10 phút cuối trước giờ mở, 30 giây sau khi mở; không bao giờ dưới 15 giây. MCP chờ hỏi UCP mỗi 5 giây để không ăn hết 60 lời gọi mỗi phút.
+- Event `Drop*` đọc được với quyền `read_catalog`; mọi event khác cần `view_order`. Watch tự xóa khi đợt `sold_out` hoặc `closed`, hoặc sản phẩm biến mất (tính như `closed`).
+- Mua vẫn cần UserLink và bấm đồng ý như mọi đơn. Mới chạy với sàn giả (CHANGELOG): STATIX chưa gửi dữ liệu `drop`.
+
+### 9. Máy trạng thái
+
+Đơn (bảng `ORDER_TRANSITIONS`, mọi thứ ngoài bảng bị bỏ qua):
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_payment
+    [*] --> pre_ordered
+    pending_payment --> placed: webhook paid
+    pending_payment --> cancelled
+    pre_ordered --> processing
+    pre_ordered --> cancelled
+    placed --> processing
+    placed --> cancelled
+    processing --> shipped
+    processing --> cancelled
+    shipped --> delivered
+    delivered --> [*]
+    cancelled --> [*]
+```
+
+Thanh toán (cột `payment_status` trong `trade.orders`) và hoàn tiền:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> succeeded
+    pending --> failed
+    failed --> succeeded: trả lại
+    succeeded --> [*]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> initiated
+    initiated --> completed
+    initiated --> failed
+    completed --> [*]
+    failed --> [*]
+```
+
+Checkout (cột `status` trong `trade.checkouts`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> updating: đổi giao hàng, mã giảm, gia hạn, hủy
+    updating --> open: xong
+    open --> expired: quá hạn
+    updating --> expired: quá hạn
+    updating --> cancelled: agent hủy
+    open --> failed: sàn từ chối đơn
+    expired --> [*]
+    cancelled --> [*]
+    failed --> [*]
+```
+
+- (code) Máy trạng thái thanh toán trong `AGENTS.md` mục 7 có `processing` và `failed_final` (thử lại tối đa 3 lần); code chỉ có `pending`, `succeeded`, `failed`. Hoàn tiền: UCP chỉ giữ `refund_ref`, chưa theo dõi `initiated` hay `completed`. `reservation` cũng chưa là một cột riêng.
+- Checkout dùng xong vẫn ở `open` với `consumed_at` được đặt; trạng thái đơn nằm ở `trade.orders`. Đổi giao hàng hay mã giảm giá tạo checkout mới ở sàn, snapshot và hash mới, và xác nhận cũ bị xóa. `extend_checkout` chỉ một lần, không vượt hạn giữ hàng.
+
+### 10. So sánh ba sàn
+
+| | mock | statix | medusa |
+|---|---|---|---|
+| Giữ hàng | Có, 600 giây | Có, khoảng 10 phút, mỗi sản phẩm một số cho mỗi người | Không. Proposal ghi "không đảm bảo tồn kho", `UCP_INSUFFICIENT_STOCK` có thể đến lúc tạo checkout |
+| Địa chỉ giao | UCP không hỏi (code) | Địa chỉ mặc định của user ở STATIX | Địa chỉ mặc định ở Medusa, chưa có thì `UCP_FORBIDDEN` |
+| Trang thanh toán | `/pay/{order}` của sàn giả, thành công hoặc thất bại theo chế độ thử | Thanh toán giả của STATIX | Trang thanh toán giả qua route `/ucp` |
+| Hạn thanh toán | 1800 giây, quá hạn thì sàn tự hủy (webhook `order.cancelled`) | Do STATIX | Do Medusa |
+| Hủy chưa trả | `only_if_unpaid` nguyên tử, user nhận cảnh báo | Hủy ngay | Hủy ngay, một bước dưới khóa |
+| Hủy đã trả | User đồng ý, có `refund_ref` | User đồng ý, số bị loại, có hoàn tiền | User đồng ý, hoàn tiền trước rồi hủy |
+| Webhook | Có chữ ký, chế độ `webhook_error` cố ý ký sai | Có chữ ký (`x-statix-*`) | Có chữ ký (`x-medusa-*`). (code) `capabilities()` của adapter ghi `webhooks: false` |
+| Đợt bán | Có (`/_admin/products/{id}/drop`) | Adapter đã ánh xạ, nhưng STATIX chưa gửi dữ liệu `drop` | Không |
+| Ánh xạ trạng thái | Dùng nguyên | Dùng lại adapter của mock, thêm `CAP_REACHED` thành `UCP_MAX_PER_USER` | `canceled` thành `cancelled`, đã trả thành `placed`, còn lại `pending_payment`. Thanh toán `succeeded`, `failed` hoặc `pending` suy ra từ cờ `paid` và `payment_failed` |
+
+Chế độ thử của sàn giả: `always_succeed`, `always_fail`, `random`, `webhook_error`, `slow`. Adapter STATIX và Medusa kế thừa adapter của sàn giả, nên cùng khung gọi, breaker và cách đổi mã lỗi.
 
 ## Deliverables
 
