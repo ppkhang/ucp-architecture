@@ -107,6 +107,24 @@ Cấu hình (`.env`): `STATIX_CLIENT_SECRET` và `STATIX_WEBHOOK_SECRET` phải 
 
 Chạy thử: bật STATIX theo README của nó (mặc định cổng 3000), đặt `STATIX_BASE_URL` trong `.env` nếu khác `http://localhost:3000`, rồi gọi `/v1/products?platform_id=statix`.
 
+### Sàn thử nghiệm: Medusa
+
+Shop Medusa tự dựng để thử UCP, là sàn thứ ba, nối qua adapter ở [`ucp/adapters/medusa/`](ucp/adapters/medusa/). Shop là một dự án riêng, không nằm trong repo này; thanh toán chỉ là giả.
+
+| Việc qua UCP với `platform_id=medusa` | Trạng thái |
+|---|---|
+| Tìm kiếm, chi tiết sản phẩm | Xong |
+| Liên kết tài khoản (OAuth) | Xong |
+| Checkout, đặt đơn, trả tiền (giả), xem đơn, tra theo khóa idempotency | Xong. Không giữ hàng: đề xuất ghi "không đảm bảo tồn kho", `create_checkout` có thể trả `UCP_INSUFFICIENT_STOCK` |
+| Hủy đơn | Xong. Chưa trả tiền thì hủy ngay; đã trả thì user đồng ý trên trang xác nhận và được hoàn tiền |
+| Webhook | Xong. Có chữ ký; mất webhook thì UCP tự hỏi lại trong khoảng 30 giây |
+
+UCP không lưu địa chỉ: giao hàng dùng địa chỉ mặc định trong tài khoản Medusa của user; chưa có thì shop từ chối (`UCP_FORBIDDEN`) và user phải thêm địa chỉ trong shop. Medusa không phải sàn bán theo đợt.
+
+Cấu hình (`.env`): `MEDUSA_BASE_URL` (mặc định `http://localhost:9100`), `MEDUSA_PUBLISHABLE_KEY` (bỏ trống thì tắt Medusa), `MEDUSA_CLIENT_ID`, `MEDUSA_CONFIRM_CLIENT_ID`, `MEDUSA_CLIENT_SECRET` (bỏ trống thì tắt liên kết), `MEDUSA_WEBHOOK_SECRET` (bỏ trống thì từ chối webhook).
+
+Chạy thử: bật shop Medusa theo README của nó (cổng 9100), điền các giá trị trên vào `.env`, rồi gọi `/v1/products?platform_id=medusa`.
+
 ### MCP server (nối Claude với UCP)
 
 Chạy UCP trên máy (không qua compose). Đặt `JWT_SECRET` và `TOKEN_KEY` trong `.env` ở thư mục gốc, bật Postgres, rồi mở 2 terminal (PowerShell):

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     medusa_client_id: str = "ucp"
     medusa_confirm_client_id: str = "ucp-confirm"
     medusa_client_secret: str = ""  # unset = linking to Medusa is off. Must equal Medusa's UCP_CLIENT_SECRET
+    medusa_webhook_secret: str = ""  # must equal Medusa's UCP_WEBHOOK_SECRET; unset = Medusa webhooks are refused
     mock_client_id: str = "ucp"
     mock_confirm_client_id: str = "ucp-confirm"  # signs the user in on the confirmation page only
     mock_client_secret: str = "ucp-mock-secret"

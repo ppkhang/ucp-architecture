@@ -11,9 +11,12 @@ from pydantic import BaseModel, Field
 
 from mcp_server.ucp_client import UCPClient
 
-INSTRUCTIONS = """Shop through UCP for the user. There are two platforms. "mock" (the default) is a test shop where no money
+INSTRUCTIONS = """Shop through UCP for the user. There are three platforms. "mock" (the default) is a test shop where no money
 moves. "statix" is the STATIX store, which sells numbered units in drops, and you can buy from it the same way
-(platform_id="statix"; payment there is a pretend one). A product sold in a drop has a `drop` field (state, opens_at)
+(platform_id="statix"; payment there is a pretend one). "medusa" is our own test shop (platform_id="medusa"; payment
+there is a pretend one too). It holds no stock, so its proposal says stock is not guaranteed and create_checkout can
+fail with UCP_INSUFFICIENT_STOCK. The user needs a default address in their shop account, or it refuses
+(UCP_FORBIDDEN). A product sold in a drop has a `drop` field (state, opens_at)
 or says so in its description. When its availability_type is "upcoming", tell the user when it opens, offer to watch it
 with watch_drop, and do not promise they can buy it. Never search again and again to wait: watch, then get_events. On
 DropOpened tell the user, and create_checkout only if they want to buy. Before a drop opens, or when only invited

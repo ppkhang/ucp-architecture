@@ -619,6 +619,8 @@ def _webhook_setup(platform_id: str) -> tuple[str, str]:
         return "x-mock-", s.mock_webhook_secret
     if platform_id == "statix" and s.statix_webhook_secret:
         return "x-statix-", s.statix_webhook_secret
+    if platform_id == "medusa" and s.medusa_webhook_secret:
+        return "x-medusa-", s.medusa_webhook_secret
     raise UCPError(ErrorCode.NOT_FOUND, f"unknown platform {platform_id}")
 
 
