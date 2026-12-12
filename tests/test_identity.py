@@ -47,7 +47,7 @@ def test_forged_token_refused(ucp):
 PUBLISHED = ["", "   ", "change-me", "dev-only-jwt-secret-change-me-32bytes", "ZGV2LW9ubHktZmVybmV0LWtleS1jaGFuZ2UtbWUhISE="]
 
 
-@pytest.mark.parametrize("field", ["jwt_secret", "token_key"])
+@pytest.mark.parametrize("field", ["jwt_secret", "token_key", "mock_webhook_secret"])
 @pytest.mark.parametrize("value", PUBLISHED)
 def test_blank_or_published_secret_refused_without_echoing_it(field, value):
     with pytest.raises(ValidationError) as e:

@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     drop_near_window_seconds: int = 600  # how long before the opening the near rate starts
     drop_poll_open_seconds: int = 30
 
-    @field_validator("jwt_secret", "token_key")
+    @field_validator("jwt_secret", "token_key", "mock_webhook_secret")
     @classmethod
     def _secret_not_public(cls, v: str, info: ValidationInfo) -> str:
         if v.strip() in PUBLIC_SECRETS:

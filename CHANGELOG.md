@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13: từ chối secret webhook mẫu
+
+- UCP không khởi động nếu `MOCK_WEBHOOK_SECRET` để trống hoặc là `change-me` (giá trị trong `.env.example`). Trước đây `change-me` được chấp nhận, nên ai cũng ký giả được webhook "đã thanh toán" của sàn giả. Không đặt biến này (chạy dev) thì vẫn như cũ.
+
 ## 2026-12-11: v1.2 phần C, ba lỗ hổng độ tin cậy
 
 - **Outbox dead-letter:** event liên tục thất bại không còn chặn hàng đợi mãi mãi. Sau 10 lần thất bại kéo dài ít nhất 5 phút, relay đặt event sang một bên (`dead_at`, log ERROR) và các event phía sau đi tiếp; các event đó đến Agent mà không có event bị đặt sang bên. `python -m ucp.tools.outbox dead|retry` để xem và xếp lại. Thêm cột `first_failed_at`, `dead_at` cho `trade.outbox` và `catalog.outbox`.
